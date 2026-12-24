@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Bike stress ratings and bike lanes</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <link href="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.css" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl.js"></script>
+    <style>
+        body { margin: 0; font: 13px/20px 'Helvetica Neue', Arial, sans-serif; }
+        #map { position: absolute; inset: 0; }
+        #legend { position: absolute; left: 10px; top: 10px; padding: 10px; background: #fff; }
+        #legend span { display: inline-block; width: 18px; height: 4px; margin-right: 6px; vertical-align: middle; }
+        #legend label { display: block; cursor: pointer; }
+        #legend label.option { margin-top: 8px; }
+        #legend .views { margin-bottom: 8px; }
+        #legend .views label { display: inline-block; margin-right: 12px; font-weight: bold; }
+        #legend input { margin: 0 6px 0 0; vertical-align: middle; }
+        #lanes-legend select { margin: 4px 0; }
+        #legend .plot { max-width: 330px; }
+        #legend i { font-style: normal; }
+        .links { margin-top: 6px; }
+        .links a { margin-right: 10px; white-space: nowrap; }
+        .tags { max-height: 280px; overflow: auto; white-space: pre-wrap; }
+    </style>
+</head>
+<body>
+<div id="map"></div>
+<div id="legend">
+    <div class="views">
+        <label><input type="radio" name="view" value="lts" autocomplete="off" checked>Traffic stress</label>
+        <label><input type="radio" name="view" value="lanes" autocomplete="off">Bike lanes</label>
+    </div>
+    <div id="lts-legend">Based on the street only, not traffic volume</div>
+    <div id="lanes-legend" hidden>From OpenStreetMap tags. Two colors side by side<br>mean the two sides of the street differ<br>
+        <select id="plot" autocomplete="off"></select>
+    </div>
+</div>
+<script>
+    // BCU's colors for 2 and 3. 0.5 to 1.5 are easier to tell apart this way, and 4 shows better on the dark map
+    const levels = [[0.5, '#3B8BFF', '0.5 (separated from cars)'], [1, '#2FE0C0', '1 (calm, but shared with cars)'],
+        [1.5, '#2BD12B', '1.5 (behind flex posts)'], [2, '#A4FC3C', '2'],
+        [3, '#FB7E21', '3'], [4, '#E8112D', '4 (highest stress)'],
+        [0, '#6B7280', 'Footway, not tagged for bikes']]; // 0 stands for no rating
+    // Bike lane types, from poc/bikelanes.py. Later ones are drawn underneath
+    const types = [['path', '#3B8BFF', 'Separated cycleway or path'], ['protected', '#2FE0C0', 'Protected lane'],
+        ['buffered', '#A4FC3C', 'Buffered lane'], ['painted', '#FFC021', 'Painted lane'],
+        ['bus', '#C77DFF', 'Shared bus and bike lane'], ['sharrow', '#FF4D6D', 'Shared lane markings (sharrows)'],
+        ['none', '#6B7280', 'None on the street itself']];
+    // Other things to plot, from the same script: [property, menu text, explanation, groups].
+    // Groups are [value, color, text, checked at first]. The first ones are drawn on top
+    const RED = '#FF4D6D', GREY = '#6B7280';
+    const laneNote = 'Painted, buffered and protected lanes, and cycleways mapped as their own line.';
+    const besideNote = ' Those count as missing separation or a buffer only if they look closer than about 25 ft to a street.';
+    const plots = [
+        ['missing', 'Missing details', `${laneNote}${besideNote} A lane missing several details gets the color of the first checked one.`, [
+            ['no_separation', RED, 'Type of separation not tagged', true], ['no_buffer', '#FFC021', 'Buffer (yes or no) not tagged', true],
+            ['no_buffer_width', '#2FE0C0', 'Has a buffer, but no buffer width', true], ['no_width', '#3B8BFF', 'Lane width not tagged', false],
+            ['no_lane_tag', '#C77DFF', 'Street with no bike lane tag, not even "no"', false], ['rest', GREY, 'Other bike lanes and cycleways', true]]],
+        ['separation', 'Separation type', laneNote + besideNote, [
+            ['unknown', RED, 'Type of separation not tagged', true], ['flex_post', '#FFC021', 'Flex posts', true],
+            ['flex_and_parking', '#FB7E21', 'Flex posts and parked cars', true],
+            ['flex_maybe_parking', '#FFE9A8', 'Flex posts, and parking somewhere on that side', true],
+            ['parking', '#C77DFF', 'Parked cars', true], ['solid', '#2FE0C0', 'Kerb or other solid barrier', true],
+            ['no', '#A4FC3C', 'Tagged as not separated', true], ['untagged', GREY, 'Painted or buffered lane, no separation tag', true],
+            ['away', '#3B8BFF', 'Cycleway away from the street, no tag', true]]],
+        ['buffer', 'Buffer', laneNote + besideNote, [
+            ['missing', RED, 'Not tagged', true], ['yes', '#FFC021', 'Buffer, width not tagged', true],
+            ['under3', '#A4FC3C', 'Under 3 ft', true],
+            ['under6', '#2FE0C0', '3 ft to under 6 ft', true], ['over6', '#C77DFF', '6 ft or more', true], ['no', GREY, 'Tagged as no buffer', true],
+            ['away', '#3B8BFF', 'Cycleway away from the street, no tag', true]]],
+        ['width', 'Lane width', laneNote, [
+            ['unclear', '#C77DFF', 'Unclear or very wide (check the units)', true], ['narrow', '#FB7E21', 'Under 5 ft', true],
+            ['medium', '#FFC021', '5 ft to under 6 ft', true], ['wide', '#2FE0C0', '6 ft to under 10 ft', true],
+            ['path', '#3B8BFF', '10 ft or more', true], ['missing', RED, 'Not tagged', true]]],
+        ['door', 'Door zone', 'Painted, buffered and protected lanes on the street. A lane counts as in the door zone if it is next to parked cars without a buffer of at least 3 ft. Click one to see which tag is missing.', [
+            ['in', RED, 'In the door zone', true], ['gap', '#2FE0C0', 'Next to parking, buffer of 3 ft or more', true],
+            ['need_buffer', '#FFC021', 'Next to parking, buffer not tagged', true], ['need_width', '#FB7E21', 'Next to parking, buffer width not tagged', true],
+            ['need_edge', '#C77DFF', 'Next to parking, not clear where the buffer is', true],
+            ['need_parking', '#3B8BFF', 'Parking not tagged', true], ['no_parking', GREY, 'No parking on that side, or angled', true]]],
+        ['distance', 'Cycleway distance from street (estimate)', 'Cycleways mapped as their own line. Measured from the middle of the cycleway to the nearest street\u2019s traffic lanes, which are guessed from the number of lanes. Not an OSM tag.', [
+            ['close', RED, 'Under 10 ft', true], ['middle', '#FFC021', '10 to 25 ft', true], ['far', '#3B8BFF', 'Over 25 ft', true]]]
+    ];
+    const rating = ['coalesce', ['get', 'LTS'], 0];
+    const legend = document.getElementById('legend');
+    const addCheckbox = (parent, checked, ...content) => {
+        const label = document.createElement('label');
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.checked = checked;
+        box.autocomplete = 'off'; // back to the default after a refresh
+        label.append(box, ...content);
+        parent.append(label);
+        return box;
+    };
+    const addKeys = (id, rows) => rows.map(([n, c, text, on = true]) => {
+        const key = document.createElement('span');
+        key.style.background = c;
+        return [n, addCheckbox(document.getElementById(id), on, key, text)];
+    });
+    const levelBoxes = addKeys('lts-legend', levels);
+    const plotMenu = document.getElementById('plot');
+    // Which kinds of lanes the detail plots include
+    const kinds = document.createElement('div');
+    document.getElementById('lanes-legend').append(kinds);
+    const onStreet = addCheckbox(kinds, true, 'Lanes on the street');
+    const ownLine = addCheckbox(kinds, true, 'Cycleways mapped as their own line');
+    const addPlot = (id, text, note, groups) => {
+        plotMenu.add(new Option(`Show: ${text}`, id));
+        const div = document.createElement('div');
+        div.id = `plot-${id}`;
+        div.className = 'plot';
+        div.append(note);
+        document.getElementById('lanes-legend').append(div);
+        return addKeys(div.id, groups);
+    };
+    const typeBoxes = addPlot('type', 'bike lane type', '', types);
+    const plotBoxes = Object.fromEntries(plots.map(([id, text, note, groups]) => [id, addPlot(id, text.toLowerCase(), note, groups)]));
+    const checked = (boxes) => ['literal', boxes.filter(([, box]) => box.checked).map(([n]) => n)];
+    const hide = addCheckbox(legend, false, 'Hide roads with a cycleway alongside');
+    hide.parentElement.className = 'option';
+    const minor = ['match', ['get', 'highway'], ['footway', 'service', 'pedestrian', 'track'], true, false];
+
+    const mapboxgl = maplibregl;
+    const map = new mapboxgl.Map({
+        container: 'map',
+        center: [-71.10, 42.365],
+        zoom: 12,
+        style: 'https://tiles.openfreemap.org/styles/dark'
+    });
+    const ratings = fetch('lts_poc.json').then(r => r.json());
+    map.on('load', async () => {
+        const data = await ratings;
+        const bounds = new mapboxgl.LngLatBounds();
+        data.features.forEach(f => f.geometry.coordinates.forEach(c => bounds.extend(c)));
+        map.fitBounds(bounds, { padding: 30, animate: false });
+        map.addSource('lts', { type: 'geojson', data });
+        map.addLayer({
+            id: 'lts', type: 'line', source: 'lts',
+            layout: { 'line-sort-key': rating }, // draw higher stress on top
+            paint: {
+                'line-color': ['case', // 'match' only accepts whole numbers
+                    ...levels.flatMap(([n, c]) => [['==', rating, n], c]), '#fff'],
+                'line-width': ['interpolate', ['linear'], ['zoom'],
+                    12, ['case', minor, 0.5, 1.5], 16, ['case', minor, 2, 5]]
+            }
+        });
+        // Added the first time the bike lane view is opened
+        let lanesReady;
+        const addLanes = async () => {
+            const load = async (name) => {
+                const response = await fetch(name);
+                if (!response.ok) throw new Error(`${name} is missing`);
+                return response.json();
+            };
+            const [lanes, details] = await Promise.all([load('bike_lanes.json'), load('bike_lane_details.json')]);
+            const covered = new Set(data.features.filter(f => f.properties.alongside === 'all').map(f => f.properties.osmid));
+            [...lanes.features, ...details.features].forEach(f => { if (covered.has(f.properties.osmid)) f.properties.alongside = 'all'; });
+            map.addSource('lanes', { type: 'geojson', data: lanes });
+            const bySide = (left, right, whole) => ['match', ['get', 'side'], 'left', left, 'right', right, whole];
+            map.addLayer({
+                id: 'lanes', type: 'line', source: 'lanes',
+                layout: {
+                    visibility: 'none',
+                    'line-sort-key': ['match', ['get', 'type'], ...types.flatMap(([n], i) => [n, -i]), 0]
+                },
+                paint: {
+                    'line-color': ['match', ['get', 'type'], ...types.flatMap(([n, c]) => [n, c]), '#fff'],
+                    // Where the sides differ, draw two thinner lines next to each other
+                    'line-offset': ['interpolate', ['linear'], ['zoom'], 12, bySide(-0.5, 0.5, 0), 16, bySide(-1.75, 1.75, 0)],
+                    'line-width': ['interpolate', ['linear'], ['zoom'],
+                        12, ['case', ['has', 'side'], 1, minor, 0.5, 1.5], 16, ['case', ['has', 'side'], 3.5, minor, 2, 5]]
+                }
+            });
+            map.addSource('details', { type: 'geojson', data: details });
+            map.addLayer({
+                id: 'details', type: 'line', source: 'details', layout: { visibility: 'none' },
+                paint: { // half as wide per side, so two sides in one color look like a single line
+                    'line-offset': ['interpolate', ['linear'], ['zoom'], 12, bySide(-0.5, 0.5, 0), 16, bySide(-1.5, 1.5, 0)],
+                    'line-width': ['interpolate', ['linear'], ['zoom'], 12, ['case', ['has', 'side'], 1, 2], 16, ['case', ['has', 'side'], 3, 6]]
+                }
+            });
+            detailRows = details.features.map(f => f.properties);
+        };
+        let detailRows = [];
+        // Number of lines in each group, for the kinds of lanes that are checked
+        const showCounts = (id, groups, includes) => groups.forEach(([n], i) => {
+            if (n === 'rest') return;
+            const label = plotBoxes[id][i][1].parentElement;
+            const count = detailRows.filter(p => includes(p) && (id === 'missing' ? p[n] : p[id] === n)).length;
+            const text = label.querySelector('i') ?? label.appendChild(document.createElement('i'));
+            text.textContent = ` (${count.toLocaleString()})`;
+        });
+        const showPlot = (id, notHidden) => {
+            const groups = plots.find(([n]) => n === id)[3];
+            const boxes = plotBoxes[id];
+            const both = ['distance', 'door'].includes(id);
+            const isOwn = ['==', ['get', 'type'], 'path'];
+            const kindFilter = ['any', ['all', isOwn, both || ownLine.checked], ['all', ['!', isOwn], both || onStreet.checked]];
+            showCounts(id, groups, p => both || (p.type === 'path' ? ownLine : onStreet).checked);
+            const isOn = (n) => boxes.find(([m]) => m === n)[1].checked;
+            // A test per group. For missing details, only checked ones count
+            const tests = groups.filter(([n]) => id !== 'missing' || isOn(n)).map(([n, c]) => [
+                id !== 'missing' ? ['==', ['get', id], n] : n === 'rest' ? ['has', 'separation'] : ['has', n], c, isOn(n)]);
+            const pick = (value, other) => tests.length ? ['case', ...tests.flatMap((t, i) => [t[0], value(t, i)]), other] : other;
+            map.setFilter('details', ['all', kindFilter, pick(([, , on]) => on, false), ...notHidden]);
+            map.setPaintProperty('details', 'line-color', pick(([, c]) => c, '#fff'));
+            map.setLayoutProperty('details', 'line-sort-key', pick((t, i) => -i, -99));
+        };
+        const showRoads = async () => {
+            const lanesView = document.querySelector('[name=view]:checked').value === 'lanes';
+            document.getElementById('lts-legend').hidden = lanesView;
+            document.getElementById('lanes-legend').hidden = !lanesView;
+            kinds.hidden = ['type', 'distance', 'door'].includes(plotMenu.value);
+            for (const { value } of plotMenu.options) document.getElementById(`plot-${value}`).hidden = value !== plotMenu.value;
+            if (lanesView) {
+                try {
+                    await (lanesReady ??= addLanes());
+                } catch (error) {
+                    lanesReady = undefined; // try again next time
+                    alert(`Could not load the bike lanes. Please try again. (${error.message})`);
+                    return;
+                }
+            }
+            // The view may have changed again while loading
+            const view = document.querySelector('[name=view]:checked').value;
+            const notHidden = hide.checked ? [['!=', ['get', 'alongside'], 'all']] : [];
+            map.setFilter('lts', ['all', ['in', rating, checked(levelBoxes)], ...notHidden]);
+            map.setLayoutProperty('lts', 'visibility', view === 'lts' ? 'visible' : 'none');
+            if (map.getLayer('lanes')) {
+                map.setFilter('lanes', ['all', ['in', ['get', 'type'], checked(typeBoxes)], ...notHidden]);
+                const plot = plotMenu.value;
+                if (plot !== 'type') showPlot(plot, notHidden);
+                map.setLayoutProperty('lanes', 'visibility', view === 'lanes' && plot === 'type' ? 'visible' : 'none');
+                map.setLayoutProperty('details', 'visibility', view === 'lanes' && plot !== 'type' ? 'visible' : 'none');
+            }
+        };
+        legend.addEventListener('change', showRoads);
+        showRoads();
+        for (const layer of ['lts', 'lanes', 'details']) {
+            map.on('mouseenter', layer, () => map.getCanvas().style.cursor = 'pointer');
+            map.on('mouseleave', layer, () => map.getCanvas().style.cursor = '');
+        }
+        const editLinks = (osmid, { lng, lat }) => {
+            const links = document.createElement('div');
+            links.className = 'links';
+            const add = (text, href) => {
+                const a = document.createElement('a');
+                Object.assign(a, { textContent: text, href, target: '_blank', rel: 'noopener' });
+                links.append(a);
+                return a;
+            };
+            add('View on OSM', `https://www.openstreetmap.org/way/${osmid}`);
+            add('Edit in iD', `https://www.openstreetmap.org/edit?editor=id&way=${osmid}`);
+            const d = 0.001;
+            const josm = add('Edit in JOSM', `http://127.0.0.1:8111/load_and_zoom?left=${lng - d}&right=${lng + d}`
+                + `&bottom=${lat - d}&top=${lat + d}&select=way${osmid}`);
+            josm.addEventListener('click', async (event) => {
+                event.preventDefault();
+                try {
+                    await fetch(josm.href, { mode: 'no-cors' });
+                    josm.textContent = 'Sent to JOSM';
+                } catch {
+                    alert('JOSM did not answer. Is it open, with Remote Control turned on in its Preferences?');
+                }
+            });
+            return links;
+        };
+        const popup = (at, lines, osmid) => {
+            const box = document.createElement('div');
+            box.className = 'tags';
+            box.textContent = lines.join('\n');
+            if (osmid) box.append(editLinks(osmid, at));
+            new mapboxgl.Popup({ maxWidth: '320px' }).setLngLat(at).setDOMContent(box).addTo(map);
+        };
+        map.on('click', (e) => {
+            if (!map.getLayer('lanes')) return;
+            // Allow for near misses, since half a street is a thin line
+            const { x, y } = e.point;
+            const near = (d) => map.queryRenderedFeatures([[x - d, y - d], [x + d, y + d]], { layers: ['lanes', 'details'] })[0];
+            const hit = near(0) ?? near(2) ?? near(5);
+            if (!hit) return;
+            const p = hit.properties;
+            popup(e.lngLat, p.type === 'path'
+                ? [`${p.name ?? '(no name)'}: separated cycleway or path`, `type: ${p.highway}, bicycle: ${p.bicycle ?? 'not tagged'}`,
+                    ...(p.tagged ? [p.tagged] : []), ...(p.missing ? [`not tagged: ${p.missing}`] : []),
+                    ...(p.gap_ft === undefined ? [] : [`estimated gap to ${p.street ?? 'the nearest street'}: ${p.gap_ft} ft`, `the street is on its ${p.street_side} (${p.street_side === 'left' ? 'buffer:left' : 'buffer:right'})`]),
+                    `OSM way: ${p.osmid}`]
+                : [p.name ?? '(no name)', `type: ${p.highway}, ${['yes', 'true', '1', '-1'].includes(p.oneway) ? 'one-way' : 'two-way'}`,
+                    // Left and right follow the direction the way is drawn in OSM
+                    ...['left', 'right'].flatMap(s => [`${s} side: ${p[s]}`, ...(p[`${s}_missing`] ? [`    not tagged: ${p[`${s}_missing`]}`] : []),
+                        ...(p[`${s}_door`] ? [`    door zone: ${p[`${s}_door`]}`] : [])]),
+                    `OSM way: ${p.osmid}`], p.osmid);
+        });
+        map.on('click', 'lts', (e) => {
+            const p = e.features[0].properties;
+            const side = (d) => p[`LTS_${d}`] === undefined ? 'no biking or not rated'
+                : `LTS ${p[`LTS_${d}`]}, bike lane: ${p[`bike_lane_${d}`] === true ? 'yes' : 'no'}, `
+                + `separation: ${p[`separation_${d}`] ?? 'none'}, parking: ${p[`parking_${d}`] ?? 'n/a'}`;
+            popup(e.lngLat, p.LTS === undefined ? [`${p.name ?? '(no name)'}: not part of the bike network`,
+                `type: footway, bicycle: ${p.bicycle ?? 'not tagged'}`, `OSM way: ${p.osmid}`] : [`${p.name ?? '(no name)'}: LTS ${p.LTS}`, `type: ${p.highway}`,
+                `speed: ${p.speed} mph (${p.speed_rule})`,
+                `lanes: ${p.lane_count}${p.lanes === undefined ? ' (assumed)' : ''}, ${p.oneway ? 'one-way' : 'two-way'}`,
+                `centerline: ${p.centerline}`, `forward: ${side('fwd')}`, `reverse: ${side('rev')}`,
+                ...(p.alongside ? [`cycleway alongside: ${{ all: 'yes', fwd: 'forward only', rev: 'reverse only' }[p.alongside]}`] : []),
+                `OSM way: ${p.osmid}`]);
+        });
+    });
+</script>
+</body>
+</html>
