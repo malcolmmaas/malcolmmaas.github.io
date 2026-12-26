@@ -16,9 +16,12 @@
         #legend .views { margin-bottom: 8px; }
         #legend .views label { display: inline-block; margin-right: 12px; font-weight: bold; }
         #legend input { margin: 0 6px 0 0; vertical-align: middle; }
-        #lanes-legend select { margin: 4px 0; }
+        #legend select { margin: 4px 0; }
         #legend .plot { max-width: 330px; }
         #legend i { font-style: normal; }
+        .streets { max-height: 240px; overflow: auto; margin: 4px 0 0; padding-left: 34px; }
+        .streets button { font: inherit; padding: 0; border: 0; background: none; color: #0b57d0; text-align: left; vertical-align: top; cursor: pointer; }
+        .number { min-width: 20px; height: 20px; padding: 0 4px; border: 1px solid #111; border-radius: 10px; color: #111; font: bold 12px/18px Arial, sans-serif; cursor: pointer; }
         .links { margin-top: 6px; }
         .links a { margin-right: 10px; white-space: nowrap; }
         .tags { max-height: 280px; overflow: auto; white-space: pre-wrap; }
@@ -30,10 +33,24 @@
     <div class="views">
         <label><input type="radio" name="view" value="lts" autocomplete="off" checked>Traffic stress</label>
         <label><input type="radio" name="view" value="lanes" autocomplete="off">Bike lanes</label>
+        <label><input type="radio" name="view" value="uncertain" autocomplete="off">Uncertain ratings</label>
     </div>
     <div id="lts-legend">Based on the street only, not traffic volume</div>
     <div id="lanes-legend" hidden>From OpenStreetMap tags. Two colors side by side<br>mean the two sides of the street differ<br>
         <select id="plot" autocomplete="off"></select>
+    </div>
+    <div id="uncertain-legend" class="plot" hidden>
+        How much each street's rating could change if OpenStreetMap were complete and right.
+        It counts details that are missing and tags that are probably wrong, such as a parking lane counted as a traffic lane.
+        Click a street to see what to check.<br>
+        <select id="uncertain-plot" autocomplete="off">
+            <option value="group">Show: how much the rating could change</option>
+            <option value="main">Show: what to check</option>
+        </select>
+        <div id="uncertain-group"></div>
+        <div id="uncertain-main"></div>
+        <b>Streets to check first</b> (numbered on the map)
+        <ol id="stretches" class="streets"></ol>
     </div>
 </div>
 <script>
@@ -81,6 +98,19 @@
         ['distance', 'Cycleway distance from street (estimate)', 'Cycleways mapped as their own line. Measured from the middle of the cycleway to the nearest street\u2019s traffic lanes, which are guessed from the number of lanes. Not an OSM tag.', [
             ['close', RED, 'Under 10 ft', true], ['middle', '#FFC021', '10 to 25 ft', true], ['far', '#3B8BFF', 'Over 25 ft', true]]]
     ];
+    // Uncertain ratings, from poc/uncertainty.py
+    const changes = [['2', RED, 'By 2 or more'], ['1.5', '#FB923C', 'By 1.5'], ['1', '#FFE27A', 'By 1', false],
+        ['0.5', '#2FE0C0', 'By 0.5', false], ['unrated', '#C77DFF', 'No rating until the speed limit is tagged', false],
+        ['none', '#4B5563', 'Not likely to change', false]];
+    // [name, color, legend text, what the rating assumes, what else was tried, name in the list]
+    const reasons = [['lanes_wrong', '#FF4D6D', 'Number of lanes may be wrong', '', '', 'lanes may be wrong'],
+        ['speed_wrong', '#F9A8D4', 'Speed limit may be out of date', '', '', 'speed limit may be out of date'],
+        ['parking', '#FFC021', 'Parking next to the bike lane not tagged', 'parking', 'no parking', 'parking missing'],
+        ['lanes', '#FB7E21', 'Number of lanes not tagged', '', '', 'lanes missing'], ['speed', '#38BDF8', 'Speed limit not tagged', '', '', 'speed limit missing'],
+        ['buffer', '#2FE0C0', 'Bike lane buffer not tagged', 'no buffer', 'a 2 ft buffer', 'bike lane buffer missing'],
+        ['separation', '#A4FC3C', 'What protects the bike lane not tagged', 'a solid barrier', 'flex posts', 'separation missing'],
+        ['width', '#94A3B8', 'Bike lane width not tagged', '5 ft', '6 ft', 'bike lane width missing'],
+        ['centerline', '#C77DFF', 'Painted centerline not tagged', 'no centerline', 'a centerline', 'centerline missing']];
     const rating = ['coalesce', ['get', 'LTS'], 0];
     const legend = document.getElementById('legend');
     const addCheckbox = (parent, checked, ...content) => {
@@ -117,6 +147,9 @@
     const typeBoxes = addPlot('type', 'bike lane type', '', types);
     const plotBoxes = Object.fromEntries(plots.map(([id, text, note, groups]) => [id, addPlot(id, text.toLowerCase(), note, groups)]));
     const checked = (boxes) => ['literal', boxes.filter(([, box]) => box.checked).map(([n]) => n)];
+    const changeBoxes = addKeys('uncertain-group', changes);
+    const reasonBoxes = addKeys('uncertain-main', reasons.map(r => r.slice(0, 3)));
+    const smallChanges = addCheckbox(document.getElementById('uncertain-main'), false, 'Include changes of 1 or less');
     const hide = addCheckbox(legend, false, 'Hide roads with a cycleway alongside');
     hide.parentElement.className = 'option';
     const minor = ['match', ['get', 'highway'], ['footway', 'service', 'pedestrian', 'track'], true, false];
@@ -145,14 +178,56 @@
                     12, ['case', minor, 0.5, 1.5], 16, ['case', minor, 2, 5]]
             }
         });
+        const load = async (name) => {
+            const response = await fetch(name);
+            if (!response.ok) throw new Error(`${name} is missing`);
+            return response.json();
+        };
+        // Added the first time the uncertain ratings view is opened
+        let uncertainReady;
+        let numbers = []; // a numbered marker on each of the first streets
+        const addUncertain = async () => {
+            const streets = await load('uncertainty.json');
+            const goTo = (s) => map.fitBounds(s.bounds, { padding: { top: 60, bottom: 60, right: 60, left: innerWidth > 900 ? 380 : 60 }, maxZoom: 16 });
+            map.addSource('uncertain', { type: 'geojson', data: streets });
+            map.addLayer({
+                id: 'uncertain', type: 'line', source: 'uncertain',
+                layout: { visibility: 'none' }
+            });
+            const total = {};
+            streets.features.forEach(({ properties: p }) => total[p.group] = (total[p.group] ?? 0) + p.miles);
+            changeBoxes.forEach(([n, box]) => {
+                const text = document.createElement('i');
+                text.textContent = ` (${Math.round(total[n] ?? 0).toLocaleString()} mi)`;
+                box.parentElement.append(text);
+            });
+            document.getElementById('stretches').append(...streets.streets.map(s => {
+                const item = document.createElement('li');
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.textContent = `${s.name}, ${s.miles} mi`;
+                button.addEventListener('click', () => goTo(s));
+                item.append(button, `: ${s.needs.map(need => reasons.find(([n]) => n === need)[5]).join(', ')}`);
+                return item;
+            }));
+            numbers = streets.streets.map((s, i) => {
+                const element = document.createElement('button');
+                element.type = 'button';
+                element.className = 'number';
+                element.title = s.name;
+                element.textContent = i + 1;
+                element.style.background = changes.find(([n]) => n === s.group)[1];
+                element.addEventListener('click', (event) => { event.stopPropagation(); goTo(s); });
+                return [s, new mapboxgl.Marker({ element }).setLngLat(s.at)];
+            });
+            // Bring the first streets into sight, beside the legend
+            const all = new mapboxgl.LngLatBounds();
+            streets.streets.forEach(s => s.bounds.forEach(c => all.extend(c)));
+            goTo({ bounds: all });
+        };
         // Added the first time the bike lane view is opened
         let lanesReady;
         const addLanes = async () => {
-            const load = async (name) => {
-                const response = await fetch(name);
-                if (!response.ok) throw new Error(`${name} is missing`);
-                return response.json();
-            };
             const [lanes, details] = await Promise.all([load('bike_lanes.json'), load('bike_lane_details.json')]);
             const covered = new Set(data.features.filter(f => f.properties.alongside === 'all').map(f => f.properties.osmid));
             [...lanes.features, ...details.features].forEach(f => { if (covered.has(f.properties.osmid)) f.properties.alongside = 'all'; });
@@ -208,9 +283,13 @@
             map.setLayoutProperty('details', 'line-sort-key', pick((t, i) => -i, -99));
         };
         const showRoads = async () => {
-            const lanesView = document.querySelector('[name=view]:checked').value === 'lanes';
-            document.getElementById('lts-legend').hidden = lanesView;
+            const opened = document.querySelector('[name=view]:checked').value;
+            const lanesView = opened === 'lanes';
+            document.getElementById('lts-legend').hidden = opened !== 'lts';
             document.getElementById('lanes-legend').hidden = !lanesView;
+            const colorBy = document.getElementById('uncertain-plot').value;
+            document.getElementById('uncertain-legend').hidden = opened !== 'uncertain';
+            for (const n of ['group', 'main']) document.getElementById(`uncertain-${n}`).hidden = n !== colorBy;
             kinds.hidden = ['type', 'distance', 'door'].includes(plotMenu.value);
             for (const { value } of plotMenu.options) document.getElementById(`plot-${value}`).hidden = value !== plotMenu.value;
             if (lanesView) {
@@ -222,11 +301,38 @@
                     return;
                 }
             }
+            if (opened === 'uncertain') {
+                try {
+                    await (uncertainReady ??= addUncertain());
+                } catch (error) {
+                    uncertainReady = undefined;
+                    alert(`Could not load the uncertain ratings. (${error.message})`);
+                    return;
+                }
+            }
             // The view may have changed again while loading
             const view = document.querySelector('[name=view]:checked').value;
             const notHidden = hide.checked ? [['!=', ['get', 'alongside'], 'all']] : [];
             map.setFilter('lts', ['all', ['in', rating, checked(levelBoxes)], ...notHidden]);
             map.setLayoutProperty('lts', 'visibility', view === 'lts' ? 'visible' : 'none');
+            if (map.getLayer('uncertain')) {
+                const [groups, boxes] = colorBy === 'group' ? [changes, changeBoxes] : [reasons, reasonBoxes];
+                const big = ['in', ['get', 'group'], ['literal', ['2', '1.5']]];
+                const small = colorBy === 'group' || smallChanges.checked ? [] : [big];
+                const isOn = ['all', ['has', colorBy], ['in', ['get', colorBy], checked(boxes)], ...small, ...notHidden];
+                map.setFilter('uncertain', isOn);
+                map.setPaintProperty('uncertain', 'line-color', ['match', ['get', colorBy], ...groups.flatMap(([n, c]) => [n, c]), '#fff']);
+                map.setPaintProperty('uncertain', 'line-width', ['interpolate', ['linear'], ['zoom'],
+                    12, ['case', big, 3, minor, 0.5, 1.5], 16, ['case', big, 8, minor, 2, 4]]);
+                map.setLayoutProperty('uncertain', 'line-sort-key', ['coalesce', ['get', 'change'], 0]);
+                map.setLayoutProperty('uncertain', 'visibility', view === 'uncertain' ? 'visible' : 'none');
+                numbers.forEach(([s, marker]) => {
+                    const shown = colorBy === 'group' ? changeBoxes.find(([n]) => n === s.group)[1].checked
+                        : reasonBoxes.some(([n, box]) => box.checked && s.needs.includes(n));
+                    if (view === 'uncertain' && shown) marker.addTo(map);
+                    else marker.remove();
+                });
+            }
             if (map.getLayer('lanes')) {
                 map.setFilter('lanes', ['all', ['in', ['get', 'type'], checked(typeBoxes)], ...notHidden]);
                 const plot = plotMenu.value;
@@ -237,11 +343,11 @@
         };
         legend.addEventListener('change', showRoads);
         showRoads();
-        for (const layer of ['lts', 'lanes', 'details']) {
+        for (const layer of ['lts', 'lanes', 'details', 'uncertain']) {
             map.on('mouseenter', layer, () => map.getCanvas().style.cursor = 'pointer');
             map.on('mouseleave', layer, () => map.getCanvas().style.cursor = '');
         }
-        const editLinks = (osmid, { lng, lat }) => {
+        const editLinks = (osmid, { lng, lat }, withJosm) => {
             const links = document.createElement('div');
             links.className = 'links';
             const add = (text, href) => {
@@ -252,6 +358,7 @@
             };
             add('View on OSM', `https://www.openstreetmap.org/way/${osmid}`);
             add('Edit in iD', `https://www.openstreetmap.org/edit?editor=id&way=${osmid}`);
+            if (!withJosm) return links;
             const d = 0.001;
             const josm = add('Edit in JOSM', `http://127.0.0.1:8111/load_and_zoom?left=${lng - d}&right=${lng + d}`
                 + `&bottom=${lat - d}&top=${lat + d}&select=way${osmid}`);
@@ -266,11 +373,11 @@
             });
             return links;
         };
-        const popup = (at, lines, osmid) => {
+        const popup = (at, lines, osmid, withJosm = true) => {
             const box = document.createElement('div');
             box.className = 'tags';
             box.textContent = lines.join('\n');
-            if (osmid) box.append(editLinks(osmid, at));
+            if (osmid) box.append(editLinks(osmid, at, withJosm));
             new mapboxgl.Popup({ maxWidth: '320px' }).setLngLat(at).setDOMContent(box).addTo(map);
         };
         map.on('click', (e) => {
@@ -291,6 +398,30 @@
                     ...['left', 'right'].flatMap(s => [`${s} side: ${p[s]}`, ...(p[`${s}_missing`] ? [`    not tagged: ${p[`${s}_missing`]}`] : []),
                         ...(p[`${s}_door`] ? [`    door zone: ${p[`${s}_door`]}`] : [])]),
                     `OSM way: ${p.osmid}`], p.osmid);
+        });
+        const range = (low, high) => low === high ? `${low}` : `${low} to ${high}`;
+        const reason = ({ what, tags, low, high, assumed, tried, why, tagged, instead }, LTS) => {
+            const [, , text, usual, other] = reasons.find(([n]) => n === what);
+            if (why) return `\u2022 ${text} (${tags[0]}=${tagged}): ${why}. ${low === high ? 'Only matters together with the others' : `If it is really ${instead}, the rating would be ${low === LTS ? high : low}`}.`;
+            const unit = what === 'speed' ? ' mph' : '';
+            const guess = tried === undefined ? `The rating assumes ${usual}. We also tried ${other}.`
+                : `${assumed ? `The rating assumes ${assumed}${unit}. ` : ''}Similar streets have ${range(Math.min(...tried), Math.max(...tried))}${unit}.`;
+            const effect = low == null ? '' : low === high ? ' Only matters together with the others.' : ` This alone could make it ${range(low, high)}.`;
+            return `\u2022 ${text} (${tags.join(', ')}). ${guess}${effect}`;
+        };
+        map.on('click', (e) => {
+            if (!map.getLayer('uncertain')) return;
+            const { x, y } = e.point;
+            const near = (d) => map.queryRenderedFeatures([[x - d, y - d], [x + d, y + d]], { layers: ['uncertain'] })[0];
+            const p = (near(0) ?? near(4))?.properties;
+            if (!p) return;
+            const details = JSON.parse(p.details ?? '[]');
+            popup(e.lngLat, [`${p.name ?? '(no name)'}: ${p.LTS === undefined ? 'no rating yet' : `rated ${p.LTS}`}`,
+                p.group === 'none' ? 'Not likely to change.' : p.group === 'unrated' ? `Could be anywhere from ${p.low} to ${p.high}.`
+                    : `Could change by ${p.change}, to ${[p.low, p.high].filter(r => r !== p.LTS).join(' or ')}. Chance: roughly ${Math.max(5, Math.round(p.chance * 20) * 5)}%.`,
+                ...(details.length ? ['', 'What to check, most important first:', ...details.map(d => reason(d, p.LTS))] : []),
+                ...(p.no_lane_tag ? ['', 'It also has no bike lane tag, not even "no". We assume there is no bike lane.'] : []),
+                ...(p.rank ? ['', `Number ${p.rank} on the list of streets to check.`] : [])], p.osmid, false);
         });
         map.on('click', 'lts', (e) => {
             const p = e.features[0].properties;
