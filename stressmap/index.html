@@ -25,6 +25,14 @@
         .links { margin-top: 6px; }
         .links a { margin-right: 10px; white-space: nowrap; }
         .tags { max-height: 280px; overflow: auto; white-space: pre-wrap; }
+        /* On phones, everything below the view buttons can be hidden to see the map */
+        #collapse { display: none; }
+        @media (max-width: 600px), (max-height: 500px) {
+            #legend { box-sizing: border-box; max-width: calc(100% - 20px); max-height: calc(100% - 70px); overflow: auto; }
+            #collapse { display: block; font: inherit; padding: 6px 12px; margin-bottom: 6px; border: 1px solid #999; border-radius: 4px; background: #f3f3f3; color: #111; cursor: pointer; }
+            #legend.collapsed > :not(.views, #collapse) { display: none; }
+            #legend.collapsed .views, #legend.collapsed #collapse { margin-bottom: 0; }
+        }
     </style>
 </head>
 <body>
@@ -35,6 +43,7 @@
         <label><input type="radio" name="view" value="lanes" autocomplete="off">Bike lanes</label>
         <label><input type="radio" name="view" value="uncertain" autocomplete="off">Uncertain ratings</label>
     </div>
+    <button id="collapse" type="button" aria-expanded="true">Hide details</button>
     <div id="lts-legend">Based on the street only, not traffic volume</div>
     <div id="lanes-legend" hidden>From OpenStreetMap tags. Two colors side by side<br>mean the two sides of the street differ<br>
         <select id="plot" autocomplete="off"></select>
@@ -113,6 +122,13 @@
         ['centerline', '#C77DFF', 'Painted centerline not tagged', 'no centerline', 'a centerline', 'centerline missing']];
     const rating = ['coalesce', ['get', 'LTS'], 0];
     const legend = document.getElementById('legend');
+    const collapse = document.getElementById('collapse'); // only shown on small screens
+    const setCollapsed = (collapsed) => {
+        legend.classList.toggle('collapsed', collapsed);
+        collapse.textContent = collapsed ? 'Show details' : 'Hide details';
+        collapse.setAttribute('aria-expanded', !collapsed);
+    };
+    collapse.addEventListener('click', () => setCollapsed(!legend.classList.contains('collapsed')));
     const addCheckbox = (parent, checked, ...content) => {
         const label = document.createElement('label');
         const box = document.createElement('input');
@@ -206,7 +222,10 @@
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.textContent = `${s.name}, ${s.miles} mi`;
-                button.addEventListener('click', () => goTo(s));
+                button.addEventListener('click', () => {
+                    if (collapse.offsetParent) setCollapsed(true); // on a phone, make room to see the street
+                    goTo(s);
+                });
                 item.append(button, `: ${s.needs.map(need => reasons.find(([n]) => n === need)[5]).join(', ')}`);
                 return item;
             }));
