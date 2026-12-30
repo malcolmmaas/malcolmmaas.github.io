@@ -9,11 +9,11 @@
     <style>
         body { margin: 0; font: 13px/20px 'Helvetica Neue', Arial, sans-serif; }
         #map { position: absolute; inset: 0; }
-        #legend { position: absolute; left: 10px; top: 10px; padding: 10px; background: #fff; }
+        #legend { position: absolute; left: 10px; top: 10px; padding: 10px; background: #fff; box-sizing: border-box; max-height: calc(100% - 20px); overflow-y: auto; }
         #legend span { display: inline-block; width: 18px; height: 4px; margin-right: 6px; vertical-align: middle; }
         #legend label { display: block; cursor: pointer; }
         #legend label.option { margin-top: 8px; }
-        #legend .views { margin-bottom: 8px; }
+        #legend .views { margin-bottom: 8px; max-width: 345px; }
         #legend .views label { display: inline-block; margin-right: 12px; font-weight: bold; }
         #legend input { margin: 0 6px 0 0; vertical-align: middle; }
         #legend select { margin: 4px 0; }
@@ -21,6 +21,10 @@
         #legend i { font-style: normal; }
         .streets { max-height: 240px; overflow: auto; margin: 4px 0 0; padding-left: 34px; }
         .streets button { font: inherit; padding: 0; border: 0; background: none; color: #0b57d0; text-align: left; vertical-align: top; cursor: pointer; }
+        #largest li { position: relative; }
+        #legend #largest span { position: absolute; right: 100%; margin-right: 20px; width: 10px; height: 10px; top: 5px; }
+        #legend #largest { padding-left: 40px; }
+        #all-stops, .links button { font: inherit; padding: 0 8px; border: 1px solid #999; border-radius: 4px; background: #f3f3f3; color: #111; cursor: pointer; }
         .number { min-width: 20px; height: 20px; padding: 0 4px; border: 1px solid #111; border-radius: 10px; color: #111; font: bold 12px/18px Arial, sans-serif; cursor: pointer; }
         .links { margin-top: 6px; }
         .links a { margin-right: 10px; white-space: nowrap; }
@@ -42,6 +46,9 @@
         <label><input type="radio" name="view" value="lts" autocomplete="off" checked>Traffic stress</label>
         <label><input type="radio" name="view" value="lanes" autocomplete="off">Bike lanes</label>
         <label><input type="radio" name="view" value="uncertain" autocomplete="off">Uncertain ratings</label>
+        <label><input type="radio" name="view" value="islands" autocomplete="off">Low-stress islands</label>
+        <label><input type="radio" name="view" value="stops" autocomplete="off">Routes to T stops</label>
+        <label><input type="radio" name="view" value="demand" autocomplete="off">Stress and demand</label>
     </div>
     <button id="collapse" type="button" aria-expanded="true">Hide details</button>
     <div id="lts-legend">Based on the street only, not traffic volume</div>
@@ -58,21 +65,75 @@
         </select>
         <div id="uncertain-group"></div>
         <div id="uncertain-main"></div>
-        <b>Streets to check first</b> (numbered on the map)
-        <ol id="stretches" class="streets"></ol>
+    </div>
+    <div id="islands-legend" class="plot" hidden>
+        Each color is an area where you can ride from any street to any other, and back, without going above the level you choose.
+        Colors repeat, so two islands far apart can share one. Click an island to outline it.<br>
+        <select id="island-level" autocomplete="off">
+            <option value="0.5">Highest stress allowed: 0.5</option>
+            <option value="1">Highest stress allowed: 1</option>
+            <option value="1.5" selected>Highest stress allowed: 1.5</option>
+            <option value="2">Highest stress allowed: 2</option>
+            <option value="3">Highest stress allowed: 3</option>
+        </select>
+        <div>Crossing at traffic lights is always allowed. Elsewhere it depends on the speed limit and number of lanes of the street you cross.</div>
+        <div id="islands-keys"></div>
+        <div id="islands-summary"></div>
+        <b>Largest islands</b>
+        <ol id="largest" class="streets"></ol>
+    </div>
+    <div id="stops-legend" class="plot" hidden>
+        Can you bike to a T stop and back without going above the level you choose?
+        Click a street to compare its calm route with the shortest one, or a stop to see who can reach it calmly.<br>
+        <select id="stop-level" autocomplete="off">
+            <option value="1">Highest stress allowed: 1</option>
+            <option value="1.5" selected>Highest stress allowed: 1.5</option>
+            <option value="2">Highest stress allowed: 2</option>
+            <option value="3">Highest stress allowed: 3</option>
+        </select>
+        <div><b id="stop-shown"></b> <button id="all-stops" type="button" hidden>Show all stops</button></div>
+        <div id="stops-keys"></div>
+        <div id="stops-summary"></div>
+        <b>Stops, worst first</b> (street miles within 2 miles that have a calm route)
+        <ol id="stop-ranking" class="streets"></ol>
+    </div>
+    <div id="demand-legend" class="plot" hidden>
+        Color is the stress rating. Width is the estimated number of Bluebikes rides per day, both directions together, if everyone took the most direct route.
+        Streets without a line have no estimated rides.<br>
+        <i id="demand-period"></i>
+        <div id="demand-levels"></div>
+        <b>Rides per day</b>
+        <div id="demand-widths"></div>
+        <div id="demand-options"></div>
+        <b>Rides on the road beside a cycleway</b> (most bike miles first)
+        <ol id="demand-places" class="streets"></ol>
+    </div>
+    <div id="gaps-legend" class="plot" hidden>
+        Stressful streets that people can't avoid, even with a detour. We sent trips from every home in the four cities to work and to everyday places along the calmest reasonable route.
+        What glows is where many of them still had to use a street above the level you choose.
+        Click a glowing street to see why, and which homes need it.<br>
+        <select id="gap-level" autocomplete="off">
+            <option value="2" selected>Comfortable up to: 2</option>
+            <option value="1.5">Comfortable up to: 1.5</option>
+        </select>
+        <div id="gap-keys"></div>
+        <b>Rides that need the street</b>
+        <div id="gap-widths"></div>
+        <div id="gap-summary"></div>
+        <div id="gap-sources"></div>
     </div>
 </div>
 <script>
     // BCU's colors for 2 and 3. 0.5 to 1.5 are easier to tell apart this way, and 4 shows better on the dark map
-    const levels = [[0.5, '#3B8BFF', '0.5 (separated from cars)'], [1, '#2FE0C0', '1 (calm, but shared with cars)'],
-        [1.5, '#2BD12B', '1.5 (behind flex posts)'], [2, '#A4FC3C', '2'],
-        [3, '#FB7E21', '3'], [4, '#E8112D', '4 (highest stress)'],
+    const levels = [[0.5, '#3B8BFF', '0.5 (separated from cars)'], [1, '#2FE0C0', '1'],
+        [1.5, '#2BD12B', '1.5'], [2, '#A4FC3C', '2'],
+        [3, '#FB7E21', '3'], [4, '#E8112D', '4'],
         [0, '#6B7280', 'Footway, not tagged for bikes']]; // 0 stands for no rating
     // Bike lane types, from poc/bikelanes.py. Later ones are drawn underneath
-    const types = [['path', '#3B8BFF', 'Separated cycleway or path'], ['protected', '#2FE0C0', 'Protected lane'],
-        ['buffered', '#A4FC3C', 'Buffered lane'], ['painted', '#FFC021', 'Painted lane'],
+    const types = [['path', '#3B8BFF', 'Separate cycleway or path'], ['protected', '#2FE0C0', 'Protected lane'],
+        ['buffered', '#A4FC3C', 'Buffered lane'], ['painted', '#FFC021', 'Painted lane (no buffer or separation)'],
         ['bus', '#C77DFF', 'Shared bus and bike lane'], ['sharrow', '#FF4D6D', 'Shared lane markings (sharrows)'],
-        ['none', '#6B7280', 'None on the street itself']];
+        ['none', '#6B7280', 'None']];
     // Other things to plot, from the same script: [property, menu text, explanation, groups].
     // Groups are [value, color, text, checked at first]. The first ones are drawn on top
     const RED = '#FF4D6D', GREY = '#6B7280';
@@ -117,9 +178,29 @@
         ['parking', '#FFC021', 'Parking next to the bike lane not tagged', 'parking', 'no parking', 'parking missing'],
         ['lanes', '#FB7E21', 'Number of lanes not tagged', '', '', 'lanes missing'], ['speed', '#38BDF8', 'Speed limit not tagged', '', '', 'speed limit missing'],
         ['buffer', '#2FE0C0', 'Bike lane buffer not tagged', 'no buffer', 'a 2 ft buffer', 'bike lane buffer missing'],
-        ['separation', '#A4FC3C', 'What protects the bike lane not tagged', 'a solid barrier', 'flex posts', 'separation missing'],
+        ['separation', '#A4FC3C', 'What protects the bike lane not tagged', 'flex posts', 'a solid barrier', 'separation missing'],
         ['width', '#94A3B8', 'Bike lane width not tagged', '5 ft', '6 ft', 'bike lane width missing'],
         ['centerline', '#C77DFF', 'Painted centerline not tagged', 'no centerline', 'a centerline', 'centerline missing']];
+    // Low-stress islands, from poc/islands.py. The number of island colors must match COLORS there
+    const islandColors = ['#3B8BFF', '#FFC021', '#2FE0C0', '#FF4D6D', '#A4FC3C', '#C77DFF', '#FB7E21', '#F9A8D4'];
+    const islandKeys = [['small', '#7D8796', 'Islands under 1 mile'], ['stuck', '#A47148', 'Mostly one-way, with no calm way back'],
+        ['above', '#E5E7EB', 'Above the chosen level']];
+    // Routes to T stops, from poc/stops.py
+    const stopKeys = [['c', '#2FE0C0', 'Calm route'], ['d', '#FFC021', 'Long detour (over 25% longer)'],
+        ['n', '#FF4D6D', 'No calm route'], ['o', '#A8506A', 'No calm route: the street itself is above the level'],
+        ['x', '#6B7280', 'Not judged: streets off the map could decide it']];
+    const CALM_ROUTE = '#3B8BFF', DIRECT_ROUTE = '#FFFFFF', TOO_STRESSFUL = '#E8112D';
+    // Stress and Bluebikes demand, from poc/demand.py. Classes and widths as on the Bluebikes demand map: [from, text, width, width when zoomed out]
+    const demandClasses = [[0, 'Under 25', 1.5, 0.5], [25, '25 to 100', 2.5, 1.2], [100, '100 to 250', 4, 2.4],
+        [250, '250 to 500', 6, 4], [500, '500 or more', 8.5, 6]];
+    const demandKeys = [...levels.filter(([n]) => n > 0), ['inside', '#E5E7EB', 'No rating: inside the four cities'],
+        ['outside', '#6B7280', 'No rating: outside the four cities']];
+    // Unavoidable stress, from poc/gaps.py
+    const gapKeys = [['sure', '#FF7A3D', 'Unavoidable stress'], ['unsure', '#E9B7A0', 'Same, but less certain (click to see why)'],
+        ['crossing', '#FFFFFF', 'Hard crossing without lights'], ['homes', '#8B7CF6', 'Homes with few calm routes (brighter = fewer)'],
+        ['above', '#7D8796', 'Above the level, but few need it'], ['calm', '#1F8F80', 'Calm enough']];
+    const gapWidths = [[200, '200', 2], [1000, '1,000', 3], [5000, '5,000', 5.5], [20000, '20,000', 9]]; // [rides, text, width]
+    const gapHeat = [200, '#D9481C', 2000, '#FF7A3D', 10000, '#FFC24D', 25000, '#FFF0B8'];
     const rating = ['coalesce', ['get', 'LTS'], 0];
     const legend = document.getElementById('legend');
     const collapse = document.getElementById('collapse'); // only shown on small screens
@@ -145,6 +226,8 @@
         return [n, addCheckbox(document.getElementById(id), on, key, text)];
     });
     const levelBoxes = addKeys('lts-legend', levels);
+    const split = addCheckbox(document.getElementById('lts-legend'), true, 'Two lines where the directions differ');
+    split.parentElement.className = 'option';
     const plotMenu = document.getElementById('plot');
     // Which kinds of lanes the detail plots include
     const kinds = document.createElement('div');
@@ -166,6 +249,25 @@
     const changeBoxes = addKeys('uncertain-group', changes);
     const reasonBoxes = addKeys('uncertain-main', reasons.map(r => r.slice(0, 3)));
     const smallChanges = addCheckbox(document.getElementById('uncertain-main'), false, 'Include changes of 1 or less');
+    const islandBoxes = addKeys('islands-keys', islandKeys);
+    const stopBoxes = addKeys('stops-keys', stopKeys);
+    const demandBoxes = addKeys('demand-levels', demandKeys);
+    demandClasses.forEach(([, text, width]) => {
+        const row = document.createElement('div'), key = document.createElement('span');
+        key.style.cssText = `height: ${width}px; background: #6B7280`;
+        row.append(key, text);
+        document.getElementById('demand-widths').append(row);
+    });
+    const wholeStreet = addCheckbox(document.getElementById('demand-options'), true, 'Width counts the whole street, with its bike lanes and other half, as on the Bluebikes map');
+    const demandSplit = addCheckbox(document.getElementById('demand-options'), true, 'Two colors where the directions differ');
+    const gapBoxes = Object.fromEntries(addKeys('gap-keys', gapKeys));
+    gapBoxes.crossing.nextSibling.style.cssText = 'box-sizing: border-box; width: 12px; height: 12px; margin: 0 9px 0 3px; border: 2px solid #6B7280; border-radius: 6px';
+    gapWidths.forEach(([rides, text, width]) => {
+        const row = document.createElement('div'), key = document.createElement('span');
+        key.style.cssText = `height: ${width}px; background: ${gapHeat[gapHeat.findLastIndex((n, i) => i % 2 === 0 && n <= rides) + 1]}`;
+        row.append(key, text);
+        document.getElementById('gap-widths').append(row);
+    });
     const hide = addCheckbox(legend, false, 'Hide roads with a cycleway alongside');
     hide.parentElement.className = 'option';
     const minor = ['match', ['get', 'highway'], ['footway', 'service', 'pedestrian', 'track'], true, false];
@@ -183,13 +285,23 @@
         const bounds = new mapboxgl.LngLatBounds();
         data.features.forEach(f => f.geometry.coordinates.forEach(c => bounds.extend(c)));
         map.fitBounds(bounds, { padding: 30, animate: false });
-        map.addSource('lts', { type: 'geojson', data });
+        // Where the two directions have different ratings, add a line for each one.
+        // Forward is the way the line is drawn, so with traffic on the right it goes on the right side
+        const directions = data.features.filter(({ properties: p }) => p.LTS_fwd && p.LTS_rev && p.LTS_fwd !== p.LTS_rev)
+            .flatMap(f => {
+                f.properties.differs = true;
+                return ['fwd', 'rev'].map(dir => ({ ...f, properties: { ...f.properties, dir, LTS: f.properties[`LTS_${dir}`] } }));
+            });
+        map.addSource('lts', { type: 'geojson', data: { ...data, features: [...data.features, ...directions] } });
+        const byDir = (d) => ['match', ['get', 'dir'], 'fwd', d, 'rev', -d, 0];
         map.addLayer({
             id: 'lts', type: 'line', source: 'lts',
             layout: { 'line-sort-key': rating }, // draw higher stress on top
             paint: {
                 'line-color': ['case', // 'match' only accepts whole numbers
                     ...levels.flatMap(([n, c]) => [['==', rating, n], c]), '#fff'],
+                'line-offset': ['interpolate', ['linear'], ['zoom'],
+                    12, ['case', minor, byDir(0.25), byDir(0.75)], 16, ['case', minor, byDir(1), byDir(2.5)]],
                 'line-width': ['interpolate', ['linear'], ['zoom'],
                     12, ['case', minor, 0.5, 1.5], 16, ['case', minor, 2, 5]]
             }
@@ -204,7 +316,6 @@
         let numbers = []; // a numbered marker on each of the first streets
         const addUncertain = async () => {
             const streets = await load('uncertainty.json');
-            const goTo = (s) => map.fitBounds(s.bounds, { padding: { top: 60, bottom: 60, right: 60, left: innerWidth > 900 ? 380 : 60 }, maxZoom: 16 });
             map.addSource('uncertain', { type: 'geojson', data: streets });
             map.addLayer({
                 id: 'uncertain', type: 'line', source: 'uncertain',
@@ -217,32 +328,6 @@
                 text.textContent = ` (${Math.round(total[n] ?? 0).toLocaleString()} mi)`;
                 box.parentElement.append(text);
             });
-            document.getElementById('stretches').append(...streets.streets.map(s => {
-                const item = document.createElement('li');
-                const button = document.createElement('button');
-                button.type = 'button';
-                button.textContent = `${s.name}, ${s.miles} mi`;
-                button.addEventListener('click', () => {
-                    if (collapse.offsetParent) setCollapsed(true); // on a phone, make room to see the street
-                    goTo(s);
-                });
-                item.append(button, `: ${s.needs.map(need => reasons.find(([n]) => n === need)[5]).join(', ')}`);
-                return item;
-            }));
-            numbers = streets.streets.map((s, i) => {
-                const element = document.createElement('button');
-                element.type = 'button';
-                element.className = 'number';
-                element.title = s.name;
-                element.textContent = i + 1;
-                element.style.background = changes.find(([n]) => n === s.group)[1];
-                element.addEventListener('click', (event) => { event.stopPropagation(); goTo(s); });
-                return [s, new mapboxgl.Marker({ element }).setLngLat(s.at)];
-            });
-            // Bring the first streets into sight, beside the legend
-            const all = new mapboxgl.LngLatBounds();
-            streets.streets.forEach(s => s.bounds.forEach(c => all.extend(c)));
-            goTo({ bounds: all });
         };
         // Added the first time the bike lane view is opened
         let lanesReady;
@@ -275,6 +360,488 @@
                 }
             });
             detailRows = details.features.map(f => f.properties);
+        };
+        // Added the first time the islands view is opened
+        let islandsReady, islands, islandsShown;
+        const addIslands = async () => {
+            islands = await load('islands.json');
+            const covered = new Set(data.features.filter(f => f.properties.alongside === 'all').map(f => f.properties.osmid));
+            islands.features.forEach(({ properties: p }) => { if (covered.has(p.osmid)) p.alongside = 'all'; });
+            map.addSource('islands', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+            const layout = { visibility: 'none', 'line-cap': 'round' };
+            map.addLayer({
+                id: 'island-outline', type: 'line', source: 'islands', layout, filter: ['==', ['get', 'island'], -9],
+                paint: { 'line-color': '#fff', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 4.5, 16, 11] }
+            });
+            map.addLayer({
+                id: 'islands', type: 'line', source: 'islands',
+                layout: { ...layout, 'line-sort-key': ['match', ['get', 'kind'], 'above', 0, 'stuck', 1, 'small', 2, 3] },
+                paint: {
+                    'line-color': ['match', ['get', 'kind'], ...islandKeys.flatMap(([n, c]) => [n, c]),
+                        ...islandColors.flatMap((c, i) => [`${i}`, c]), '#fff'],
+                    'line-opacity': ['match', ['get', 'kind'], 'above', 0.55, 1],
+                    'line-width': ['interpolate', ['linear'], ['zoom'],
+                        12, ['case', ['==', ['get', 'kind'], 'above'], 0.7, minor, 1, 2], 16, ['case', ['==', ['get', 'kind'], 'above'], 2, minor, 3, 6]]
+                }
+            });
+        };
+        const pickIsland = (n) => map.setFilter('island-outline', ['==', ['get', 'island'], n]);
+        const miles = (n) => `${n.toLocaleString(undefined, { maximumFractionDigits: n < 10 ? 1 : 0 })} mi`;
+        // Color the streets for the chosen level
+        const showIslands = () => {
+            const level = document.getElementById('island-level').value;
+            if (level === islandsShown) return;
+            islandsShown = level;
+            const v = islands.views[level];
+            islands.features.forEach(({ properties: p }, i) => {
+                const n = v.numbers[i];
+                p.island = n;
+                p.kind = n === 0 ? 'above' : n < 0 ? 'stuck' : `${v.islands[n - 1]?.color ?? 'small'}`;
+            });
+            pickIsland(-9);
+            map.getSource('islands').setData(islands);
+            document.getElementById('islands-summary').textContent = `${miles(v.total)} are rated ${level} or lower. `
+                + `The largest island has ${Math.round(v.islands[0].miles / v.total * 100)}% of them. `
+                + `${v.islands.length} islands have a mile or more, and ${v.small_count.toLocaleString()} are smaller. `
+                + `${miles(v.stuck)} have no calm way there and back.`;
+            document.getElementById('largest').replaceChildren(...v.islands.slice(0, 15).map((s, i) => {
+                const item = document.createElement('li');
+                const button = document.createElement('button');
+                const key = document.createElement('span');
+                key.style.background = islandColors[s.color];
+                button.type = 'button';
+                button.textContent = `${miles(s.miles)}${s.streets.length ? `, with ${s.streets.join(' and ')}` : ''}`;
+                button.addEventListener('click', () => {
+                    if (collapse.offsetParent) setCollapsed(true);
+                    pickIsland(i + 1);
+                    map.fitBounds(s.bounds, { padding: { top: 60, bottom: 60, right: 60, left: innerWidth > 900 ? 380 : 60 }, maxZoom: 16 });
+                });
+                item.append(key, button, s.edge ? ' (reaches the edge of the map)' : '');
+                return item;
+            }));
+        };
+        // Added the first time the T stops view is opened
+        let stopsReady, T, stopsShown, pickedStop = -1;
+        const direct = {}, calm = {}; // street networks and searches, kept for the next click
+        const addStops = async () => {
+            T = await load('t_stops.json');
+            const covered = new Set(data.features.filter(f => f.properties.alongside === 'all').map(f => f.properties.osmid));
+            T.features.forEach(({ properties: p }, i) => { p.i = i; if (covered.has(p.osmid)) p.alongside = 'all'; });
+            T.exitOf = new Map(T.exits.flatMap((e, k) => e.junctions.map(j => [j, k])));
+            const none = { type: 'FeatureCollection', features: [] };
+            for (const id of ['stop-streets', 'stop-routes']) map.addSource(id, { type: 'geojson', data: none });
+            map.addSource('t-stops', { type: 'geojson', data: { ...none, features: T.stops.map((s, i) => ({ type: 'Feature',
+                properties: { i, name: s.name, inside: s.inside }, geometry: { type: 'Point', coordinates: s.at } })) } });
+            const kind = ['get', 'kind'];
+            map.addLayer({
+                id: 'stop-streets', type: 'line', source: 'stop-streets', filter: ['==', kind, '?'],
+                layout: { visibility: 'none', 'line-cap': 'round', 'line-sort-key': ['match', kind, 'c', 4, 'd', 3, 'n', 2, 'o', 1, 0] },
+                paint: {
+                    'line-color': ['match', kind, ...stopKeys.flatMap(([n, c]) => [n, c]), '#fff'],
+                    'line-width': ['interpolate', ['linear'], ['zoom'],
+                        12, ['case', ['==', kind, 'o'], 1, minor, 0.7, 1.7], 16, ['case', ['==', kind, 'o'], 3, minor, 2.5, 5]]
+                }
+            });
+            const width = (a, b) => ['interpolate', ['linear'], ['zoom'], 12, a, 16, b];
+            map.addLayer({
+                id: 'stop-routes', type: 'line', source: 'stop-routes', filter: ['!=', kind, 'crossing'],
+                layout: { visibility: 'none', 'line-cap': 'round', 'line-join': 'round', 'line-sort-key': ['match', kind, 'calm', 0, 'direct', 1, 2] },
+                paint: {
+                    'line-color': ['match', kind, 'calm', CALM_ROUTE, 'direct', DIRECT_ROUTE, TOO_STRESSFUL],
+                    'line-width': ['interpolate', ['linear'], ['zoom'],
+                        12, ['match', kind, 'calm', 7, 3], 16, ['match', kind, 'calm', 14, 5]]
+                }
+            });
+            map.addLayer({
+                id: 'stop-crossings', type: 'circle', source: 'stop-routes', filter: ['==', kind, 'crossing'], layout: { visibility: 'none' },
+                paint: { 'circle-color': TOO_STRESSFUL, 'circle-radius': width(4, 7), 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5 }
+            });
+            map.addLayer({
+                id: 't-stops', type: 'circle', source: 't-stops', layout: { visibility: 'none' },
+                paint: { 'circle-color': ['case', ['get', 'inside'], '#fff', '#9CA3AF'], 'circle-radius': width(3.5, 8), 'circle-stroke-color': '#111', 'circle-stroke-width': 1.5 }
+            });
+            map.addLayer({
+                id: 't-stop-names', type: 'symbol', source: 't-stops', minzoom: 12.5,
+                layout: { visibility: 'none', 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 12, 'text-offset': [0, 1], 'text-anchor': 'top' },
+                paint: { 'text-color': '#fff', 'text-halo-color': '#111', 'text-halo-width': 1.5 }
+            });
+        };
+        // Every way to ride a piece of street: from and to a corner (junction * 8 + corner), without a level for the direct route
+        const network = (level) => {
+            const net = { from: [], to: [], miles: [], piece: [], dir: [] };
+            T.features.forEach(({ properties: p }, i) => [p.fwd, p.rev].forEach((r, dir) => {
+                if (r === undefined || (level && r > level)) return;
+                const corner = (end) => level ? +T.corners[level][i * 4 + dir * 2 + end] : 0;
+                const [one, two] = dir ? [p.b, p.a] : [p.a, p.b];
+                net.from.push(one * 8 + corner(0)); net.to.push(two * 8 + corner(1));
+                net.miles.push(p.miles); net.piece.push(i); net.dir.push(dir);
+            }));
+            const size = T.junctions * 8;
+            const group = (keys) => { // the rides at each corner: list[start[n]] up to list[start[n + 1]]
+                const start = new Int32Array(size + 1), list = new Int32Array(keys.length);
+                keys.forEach(n => start[n + 1]++);
+                for (let n = 0; n < size; n++) start[n + 1] += start[n];
+                const next = start.slice();
+                keys.forEach((n, r) => { list[next[n]++] = r; });
+                return { start, list };
+            };
+            return Object.assign(net, { size, leaving: group(net.from), arriving: group(net.to), found: {} });
+        };
+        const milesBetween = (a, b) => Math.hypot((a[0] - b[0]) * Math.cos(42.34 * Math.PI / 180), a[1] - b[1]) * 111132 / 1609.344;
+        // Miles between every corner and a stop (or back from it), and the ride to take at each corner.
+        // offMap: as if streets outside the map were calm and straight
+        const search = (net, stop, back, offMap) => {
+            const key = `${stop},${back},${offMap}`;
+            if (net.found[key]) return net.found[key];
+            const miles = new Float64Array(net.size).fill(Infinity), ride = new Int32Array(net.size).fill(-1);
+            const { start, list } = back ? net.leaving : net.arriving;
+            const ends = back ? net.to : net.from;
+            const heap = []; // smallest first
+            const push = (d, n, r) => {
+                if (d >= miles[n]) return;
+                miles[n] = d; ride[n] = r;
+                let i = heap.push([d, n]) - 1;
+                while (i > 0) {
+                    const up = (i - 1) >> 1;
+                    if (heap[up][0] <= heap[i][0]) break;
+                    [heap[up], heap[i]] = [heap[i], heap[up]]; i = up;
+                }
+            };
+            const pop = () => {
+                const top = heap[0], last = heap.pop();
+                if (heap.length) {
+                    heap[0] = last;
+                    for (let i = 0; ;) {
+                        let low = i;
+                        for (const j of [2 * i + 1, 2 * i + 2]) if (j < heap.length && heap[j][0] < heap[low][0]) low = j;
+                        if (low === i) break;
+                        [heap[low], heap[i]] = [heap[i], heap[low]]; i = low;
+                    }
+                }
+                return top;
+            };
+            for (const [j, walk] of T.stops[stop].walk) for (let c = 0; c < 8; c++) push(walk, j * 8 + c, -1);
+            // A stop across the border can also be reached from any edge of the map
+            if (offMap && T.stops[stop].across) T.exits.forEach(({ at, junctions }) => junctions.forEach(j => {
+                for (let c = 0; c < 8; c++) push(milesBetween(at, T.stops[stop].at), j * 8 + c, -2);
+            }));
+            const jumped = new Float64Array(T.exits.length).fill(Infinity);
+            while (heap.length) {
+                const [d, n] = pop();
+                if (d > miles[n]) continue;
+                for (let k = start[n]; k < start[n + 1]; k++) push(d + net.miles[list[k]], ends[list[k]], list[k]);
+                const exit = offMap ? T.exitOf.get(n >> 3) : undefined;
+                if (exit === undefined || d >= jumped[exit]) continue;
+                T.exits.forEach(({ at, junctions }, e) => {
+                    const there = d + milesBetween(at, T.exits[exit].at);
+                    if (there >= jumped[e]) return;
+                    jumped[e] = there;
+                    for (const j of junctions) for (let c = 0; c < 8; c++) push(there, j * 8 + c, -2);
+                });
+            }
+            return net.found[key] = { miles, ride };
+        };
+        // Miles from the middle of each piece to the stop (or back), and the first (or last) ride
+        const tripsFor = (net, stop, back, offMap = false) => {
+            const { miles } = search(net, stop, back, offMap);
+            const best = new Float64Array(T.features.length).fill(Infinity), ride = new Int32Array(T.features.length).fill(-1);
+            net.piece.forEach((i, r) => {
+                const d = net.miles[r] / 2 + miles[back ? net.from[r] : net.to[r]];
+                if (d < best[i]) { best[i] = d; ride[i] = r; }
+            });
+            return { best, ride };
+        };
+        const roundTrips = (net, stop, offMap) => {
+            const [there, back] = [false, true].map(b => tripsFor(net, stop, b, offMap).best);
+            return there.map((d, i) => (d + back[i]) / 2);
+        };
+        const stopLevel = () => document.getElementById('stop-level').value;
+        const directNet = () => direct.net ??= network();
+        const calmNet = (level) => calm[level] ??= network(+level);
+        // The same rules as verdict() in poc/stops.py, for one stop
+        const judgeStop = (stop, level) => {
+            const [d, dOff] = [false, true].map(o => roundTrips(directNet(), stop, o));
+            const [c, cOff] = [false, true].map(o => roundTrips(calmNet(level), stop, o));
+            const judge = (c, d) => c === Infinity ? 'n' : c <= d * T.detour + 1e-4 ? 'c' : 'd';
+            return T.features.map(({ properties: p }, i) => {
+                if (d[i] > T.reach) return dOff[i] <= T.reach ? 'x' : '.';
+                const found = judge(c[i], d[i]);
+                if (found === 'n' && Math.min(p.fwd ?? Infinity, p.rev ?? Infinity) > level) return 'o';
+                return [[c[i], dOff[i]], [cOff[i], d[i]], [cOff[i], dOff[i]]].some(([a, b]) => (judge(a, b) === 'c') !== (found === 'c')) ? 'x' : found;
+            });
+        };
+        const lineNames = (s) => s.lines.map(l => l.replace('Green-', 'Green ')).join(', ');
+        const share = (n, all) => {
+            const percent = all ? n / all * 100 : 0;
+            return percent && percent < 0.1 ? 'under 0.1%' : `${percent.toFixed(percent && percent < 10 ? 1 : 0)}%`;
+        };
+        const judged = (t) => t.c + t.d + t.n + t.o;
+        const clearRoutes = () => {
+            map.getSource('stop-routes').setData({ type: 'FeatureCollection', features: [] });
+            map.setPaintProperty('stop-streets', 'line-opacity', 1);
+        };
+        const pickStop = (stop) => {
+            pickedStop = stop;
+            if (collapse.offsetParent && stop >= 0) setCollapsed(true);
+            showStops();
+        };
+        const showStops = () => {
+            const level = stopLevel();
+            if (stopsShown === `${level},${pickedStop}`) return;
+            stopsShown = `${level},${pickedStop}`;
+            routePopup?.remove();
+            const view = T.views[level], stop = T.stops[pickedStop];
+            const kinds = stop ? judgeStop(pickedStop, level) : view.streets;
+            T.features.forEach(({ properties: p }, i) => { p.kind = kinds[i]; });
+            map.getSource('stop-streets').setData({ type: 'FeatureCollection', features: T.features.filter(f => f.properties.kind !== '.') });
+            const total = stop ? view.stops[pickedStop] : view.total, all = judged(total);
+            document.getElementById('stop-shown').textContent = stop ? `${stop.name} (${lineNames(stop)})` : 'To any T stop';
+            document.getElementById('all-stops').hidden = !stop;
+            stopBoxes.forEach(([n, box]) => {
+                const text = box.parentElement.querySelector('i') ?? box.parentElement.appendChild(document.createElement('i'));
+                text.textContent = n === 'x' ? ` (${miles(total.x)})` : ` (${share(total[n], all)})`;
+            });
+            document.getElementById('stops-summary').textContent = `Shares of the ${miles(all)} of streets within ${T.reach} miles of ${stop ? 'this stop' : 'a stop'}. `
+                + `Another ${miles(total.maybe)} would have a calm route if every doubtful rating turned out as low as it could be.`;
+            const ranked = T.stops.map((s, i) => [s, i, view.stops[i]]).filter(([s, , t]) => s.inside && !s.across && judged(t) > t.x)
+                .sort(([, , a], [, , b]) => a.c / judged(a) - b.c / judged(b));
+            document.getElementById('stop-ranking').replaceChildren(...ranked.map(([s, i, t]) => {
+                const item = document.createElement('li');
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.textContent = s.name;
+                if (i === pickedStop) button.style.fontWeight = 'bold';
+                button.addEventListener('click', () => {
+                    pickStop(i);
+                    const [x, y] = s.at;
+                    map.fitBounds([[x - 0.039, y - 0.029], [x + 0.039, y + 0.029]], { padding: { top: 40, bottom: 40, right: 40, left: innerWidth > 900 ? 380 : 40 } });
+                });
+                item.append(button, `: ${share(t.c, judged(t))} (${lineNames(s)})`);
+                return item;
+            }));
+        };
+        document.getElementById('all-stops').addEventListener('click', () => pickStop(-1));
+        // The way from the middle of a piece to a stop, or back
+        const findRoute = (net, stop, i, back) => {
+            const trips = tripsFor(net, stop, back);
+            if (trips.best[i] === Infinity) return undefined;
+            const { ride } = search(net, stop, back, false);
+            const rides = [trips.ride[i]];
+            let corner = (back ? net.from : net.to)[rides[0]];
+            while (ride[corner] >= 0) {
+                rides.push(ride[corner]);
+                corner = (back ? net.from : net.to)[ride[corner]];
+            }
+            const way = T.stops[stop].walk.find(([j]) => j === corner >> 3);
+            if (back) rides.reverse();
+            return { miles: trips.best[i], back, walk: [way[2], way[3]], stop,
+                rides: rides.map((r, k) => ({ piece: net.piece[r], dir: net.dir[r], half: k === (back ? rides.length - 1 : 0) })) };
+        };
+        const drawRoute = ({ rides, back, walk }, name, level) => {
+            const features = [], stretches = new Map();
+            let last;
+            const add = (kind, coordinates) => features.push({ type: 'Feature', properties: { kind },
+                geometry: { type: kind === 'crossing' ? 'Point' : 'LineString', coordinates } });
+            rides.forEach(({ piece, dir, half }, k) => {
+                const { properties: p, geometry } = T.features[piece];
+                let line = dir ? [...geometry.coordinates].reverse() : geometry.coordinates;
+                if (half) { // ride only half of the first piece, or of the last one on the way back
+                    const steps = line.slice(1).map((c, j) => milesBetween(line[j], c));
+                    let left = steps.reduce((a, b) => a + b, 0) / 2, j = 0;
+                    while (j < steps.length - 1 && left > steps[j]) left -= steps[j++];
+                    const t = steps[j] ? left / steps[j] : 0;
+                    const middle = [0, 1].map(d => line[j][d] + (line[j + 1][d] - line[j][d]) * t);
+                    line = back ? [...line.slice(0, j + 1), middle] : [middle, ...line.slice(j + 1)];
+                }
+                if (k === 0 && back) add(name, [walk, line[0]]);
+                const stress = dir ? p.rev : p.fwd, hard = stress > level;
+                add(hard ? 'stress' : name, line);
+                if (hard) {
+                    const id = `${p.name ?? `unnamed ${p.highway.replace('_', ' ')}`}: ${stress}`;
+                    const s = stretches.get(id) ?? { miles: 0, unsure: false };
+                    s.miles += p.miles * (half ? 0.5 : 1);
+                    s.unsure ||= p.low <= level;
+                    stretches.set(id, s);
+                }
+                const corners = T.corners[level].slice(piece * 4 + dir * 2, piece * 4 + dir * 2 + 2);
+                if (last && !hard && !last.hard && last.corners[1] !== corners[0]) {
+                    add('crossing', line[0]);
+                    features.crossings = (features.crossings ?? 0) + 1;
+                }
+                last = { hard, corners };
+                if (k === rides.length - 1 && !back) add(name, [line.at(-1), walk]);
+            });
+            return { features, stretches, crossings: features.crossings ?? 0 };
+        };
+        let routePopup;
+        const showRoute = (i, at) => {
+            const level = stopLevel(), p = T.features[i].properties;
+            const to = pickedStop >= 0 ? pickedStop : T.direct_stop[i], calmTo = pickedStop >= 0 ? pickedStop : T.views[level].calm_stop[i];
+            const text = [`${p.name ?? '(no name)'}: LTS ${p.LTS}`];
+            if (to < 0) return popup(at, [...text, 'The closest T stop may be off the map.'], p.osmid, false);
+            const both = (net, stop) => stop < 0 ? [] : [false, true].map(back => findRoute(net, stop, i, back));
+            const shortest = both(directNet(), to), quiet = both(calmNet(level), calmTo);
+            const there = ([a, b]) => `${a.miles.toFixed(2)} mi there, ${b.miles.toFixed(2)} mi back`;
+            const length = ([a, b]) => (a.miles + b.miles) / 2;
+            const hasCalm = quiet[0] && quiet[1];
+            text.push('', `Shortest route (white), to ${T.stops[to].name}: ${there(shortest)}.`);
+            if (hasCalm) {
+                const extra = Math.round((length(quiet) / length(shortest) - 1) * 100);
+                text.push(`Calm route (blue), to ${T.stops[calmTo].name}: ${there(quiet)}. ${extra > 0 ? `${extra}% longer.` : 'Just as short.'}`);
+            } else if (p.kind === 'o') text.push(`No calm route, because this street itself is above ${level}.`);
+            else text.push(quiet[0] || quiet[1] ? `No calm route: there is one ${quiet[0] ? 'to the stop, but not back' : 'back, but not to the stop'}.` : 'No calm route.');
+            if (p.kind === 'x') text.push('Not judged, because a route through streets off the map might be better.');
+            const box = document.createElement('div');
+            const draw = (back) => {
+                const white = drawRoute(shortest[+back], 'direct', level);
+                const blue = quiet[+back] ? drawRoute(quiet[+back], 'calm', level).features : [];
+                map.getSource('stop-routes').setData({ type: 'FeatureCollection', features: [...blue, ...white.features] });
+                map.setPaintProperty('stop-streets', 'line-opacity', 0.3);
+                const spots = [...white.stretches].map(([name, s]) => `\u2022 ${name} for ${s.miles < 0.1 ? 'under 0.1' : s.miles.toFixed(1)} mi${s.unsure ? ' (rating is uncertain)' : ''}`);
+                if (white.crossings) spots.push(`\u2022 ${white.crossings} hard crossing${white.crossings > 1 ? 's' : ''} without lights (red dots)`);
+                box.textContent = spots.length ? `\nAbove ${level} on the shortest route ${back ? 'back' : 'there'} (red):\n${spots.join('\n')}\n` : `\nThe shortest route ${back ? 'back' : 'there'} is calm.\n`;
+                const links = document.createElement('div');
+                links.className = 'links';
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.textContent = back ? 'Show the way there' : 'Show the way back';
+                button.addEventListener('click', () => draw(!back));
+                links.append(button);
+                box.append(links);
+            };
+            draw(false);
+            // Keep the popup off the route, if there is room on the other side
+            const from = map.project(at), stop = map.project(T.stops[to].at);
+            const { clientWidth: w, clientHeight: h } = map.getContainer();
+            const centered = from.x > (w > 900 ? 640 : 170) && from.x < w - 170;
+            const anchor = Math.abs(stop.x - from.x) > Math.abs(stop.y - from.y)
+                ? (stop.x > from.x ? from.x > 700 && 'right' : from.x < w - 340 && 'left')
+                : centered && (stop.y > from.y ? from.y > 380 && 'bottom' : from.y < h - 380 && 'top');
+            const opened = routePopup = popup(at, text, p.osmid, false, box, anchor || undefined);
+            opened.on('close', () => { if (routePopup === opened) { routePopup = undefined; clearRoutes(); } });
+        };
+        // Added the first time the stress and demand view is opened
+        let demandReady;
+        const addDemand = async () => {
+            const demand = await load('demand.json');
+            demand.features.forEach(({ properties: p }) => {
+                p.key = p.LTS ?? (p.why === 'outside' ? 'outside' : 'inside');
+                // As on the Bluebikes map, a line with little of its street's demand is sized by its own rides
+                p.whole = p.daily >= 0.15 * p.street_daily ? p.street_daily : p.daily;
+            });
+            const differing = demand.features.filter(({ properties: p }) => p.LTS_fwd && p.LTS_rev && p.LTS_fwd !== p.LTS_rev).flatMap(f => {
+                f.properties.differs = true;
+                return ['fwd', 'rev'].map(dir => ({ ...f, properties: { ...f.properties, dir, key: f.properties[`LTS_${dir}`] } }));
+            });
+            map.addSource('demand', { type: 'geojson', data: { type: 'FeatureCollection', features: [...demand.features, ...differing] } });
+            map.addLayer({
+                id: 'demand', type: 'line', source: 'demand',
+                layout: { visibility: 'none', 'line-join': 'round', 'line-cap': 'round' },
+                paint: { 'line-color': ['case', ...demandKeys.flatMap(([n, c]) => [['==', ['get', 'key'], n], c]), '#fff'] }
+            });
+            document.getElementById('demand-period').textContent = `Rides from ${demand.period}.`;
+            document.getElementById('demand-places').append(...demand.places.map(s => {
+                const item = document.createElement('li');
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.textContent = s.name;
+                button.addEventListener('click', () => {
+                    if (collapse.offsetParent) setCollapsed(true);
+                    map.fitBounds(s.bounds, { padding: { top: 60, bottom: 60, right: 60, left: innerWidth > 900 ? 380 : 60 }, maxZoom: 17 });
+                });
+                item.append(button, `: ${s.miles} mi, up to ${s.daily} a day`);
+                return item;
+            }));
+        };
+        const showDemand = (notHidden) => {
+            const rides = ['get', wholeStreet.checked ? 'whole' : 'daily'];
+            const width = (scale, column = 2) => ['*', scale, ['case', ['has', 'dir'], 0.5, 1],
+                ['step', rides, demandClasses[0][column], ...demandClasses.slice(1).flatMap(c => [c[0], c[column]])]];
+            const byZoom = (value) => ['interpolate', ['linear'], ['zoom'], 12, value(1, 3), 14, value(1), 17, value(2)];
+            map.setPaintProperty('demand', 'line-width', byZoom(width));
+            // Two half lines side by side are as wide as one line. Forward goes on the right of the way's own direction
+            map.setPaintProperty('demand', 'line-offset', byZoom((...s) => ['*', ['match', ['get', 'dir'], 'fwd', 0.5, 'rev', -0.5, 0], width(...s)]));
+            map.setLayoutProperty('demand', 'line-sort-key', rides);
+            const oneOrTwo = demandSplit.checked ? ['any', ['has', 'dir'], ['!', ['has', 'differs']]] : ['!', ['has', 'dir']];
+            map.setFilter('demand', ['all', ['in', ['get', 'key'], checked(demandBoxes)], oneOrTwo, ...notHidden]);
+        };
+        // Added the first time the unavoidable stress view is opened
+        let gapsReady, gaps, gapsShown, gapPopup;
+        const gapLayers = ['gap-homes', 'gap-calm', 'gap-above', 'gap-glow', 'gap-unsure', 'gap-sure', 'gap-crossings'];
+        const addGaps = async () => {
+            gaps = await load('gaps.json');
+            const none = { type: 'FeatureCollection', features: [] };
+            const covered = new Set(data.features.filter(f => f.properties.alongside === 'all').map(f => f.properties.osmid));
+            Object.values(gaps.levels).forEach(v => v.features.forEach(({ properties: p }) => { if (covered.has(p.osmid)) p.alongside = 'all'; }));
+            map.addSource('gap-homes', { type: 'geojson', data: { ...none, features: gaps.homes } });
+            for (const id of ['gaps', 'gap-crossings']) map.addSource(id, { type: 'geojson', data: none });
+            const byZoom = (...stops) => ['interpolate', ['linear'], ['zoom'], ...stops];
+            const rides = ['get', 'rides'];
+            const width = (scale) => ['*', scale, ['interpolate', ['linear'], ['ln', rides], ...gapWidths.flatMap(([n, , w]) => [Math.log(n), w])]];
+            const heat = ['interpolate', ['linear'], ['ln', rides], ...gapHeat.map((v, i) => i % 2 ? v : Math.log(v))];
+            const layout = { visibility: 'none', 'line-cap': 'round', 'line-join': 'round' };
+            const picked = ['boolean', ['feature-state', 'picking'], false];
+            const amount = ['number', ['feature-state', 'amount'], 0];
+            map.addLayer({
+                id: 'gap-homes', type: 'fill', source: 'gap-homes', layout: { visibility: 'none' },
+                paint: {
+                    'fill-antialias': false,
+                    'fill-color': ['case', picked, '#FFE9A8', '#8B7CF6'],
+                    'fill-opacity': ['case', picked, ['interpolate', ['linear'], amount, 0, 0, 0.05, 0.12, 0.5, 0.5], ['interpolate', ['linear'], amount, 0.2, 0, 1, 0.5]]
+                }
+            });
+            const back = (id, color, opacity) => map.addLayer({
+                id, type: 'line', source: 'lts', layout,
+                paint: { 'line-color': color, 'line-opacity': opacity, 'line-width': byZoom(12, ['case', minor, 0.4, 1], 16, ['case', minor, 1.5, 4]) }
+            });
+            back('gap-calm', '#1F8F80', 0.45);
+            back('gap-above', '#7D8796', 0.6);
+            map.addLayer({
+                id: 'gap-glow', type: 'line', source: 'gaps', layout,
+                paint: { 'line-color': heat, 'line-opacity': 0.5, 'line-width': byZoom(11, width(2.4), 14, width(3.4), 17, width(5)), 'line-blur': byZoom(11, width(1.8), 14, width(2.6), 17, width(4)) }
+            });
+            map.addLayer({
+                id: 'gap-unsure', type: 'line', source: 'gaps', layout: { ...layout, 'line-cap': 'butt' },
+                paint: { 'line-color': '#E9B7A0', 'line-width': byZoom(11, width(0.5), 14, width(0.8), 17, width(1.6)), 'line-dasharray': [1, 0.6] }
+            });
+            map.addLayer({
+                id: 'gap-sure', type: 'line', source: 'gaps', layout: { ...layout, 'line-sort-key': rides },
+                paint: { 'line-color': heat, 'line-width': byZoom(11, width(0.7), 14, width(1), 17, width(2)) }
+            });
+            map.addLayer({
+                id: 'gap-crossings', type: 'circle', source: 'gap-crossings', layout: { visibility: 'none' },
+                paint: {
+                    'circle-color': 'rgba(0, 0, 0, 0)', 'circle-stroke-color': '#fff', 'circle-stroke-opacity': ['case', ['>=', ['get', 'hold'], gaps.sure], 0.95, 0.4],
+                    'circle-stroke-width': byZoom(11, 1, 15, 2), 'circle-radius': byZoom(11, 2, 14, 5, 17, 11)
+                }
+            });
+            document.getElementById('gap-sources').textContent = 'Sources: OpenStreetMap; US Census 2020 (residents) and LODES 2024 (commutes); '
+                + 'to check OpenStreetMap: MassDOT bike facility list 2025, Boston traffic signals and stress data 2024.';
+        };
+        const shadeHomes = (spot) => {
+            const v = gaps.levels[gapsShown];
+            const need = spot === undefined ? undefined : new Map(v.need[spot]);
+            gaps.homes.forEach(({ id }) => map.setFeatureState({ source: 'gap-homes', id },
+                need ? { picking: true, amount: need.get(id) ?? 0 } : { picking: false, amount: 1 - v.homes[id] }));
+        };
+        const showGaps = (notHidden) => {
+            const level = document.getElementById('gap-level').value, v = gaps.levels[level];
+            if (level !== gapsShown) {
+                gapsShown = level;
+                gapPopup?.remove();
+                map.getSource('gaps').setData({ type: 'FeatureCollection', features: v.features });
+                map.getSource('gap-crossings').setData({ type: 'FeatureCollection', features: v.crossings.map(({ at, ...properties }) =>
+                    ({ type: 'Feature', properties, geometry: { type: 'Point', coordinates: at } })) });
+                shadeHomes();
+                const s = v.summary, percent = (n) => `${Math.round(n * 100)}%`;
+                document.getElementById('gap-summary').textContent = `${miles(s.stressful_miles)} of streets are above ${level}, but ${miles(s.sure_miles)} of them make up ${percent(s.covered)} of the stress people can\u2019t avoid. `
+                    + `Depending on how far riders are willing to detour, ${percent(s.daily[1])} to ${percent(s.daily[2])} of everyday trips and ${percent(s.work[1])} to ${percent(s.work[2])} of commutes under 5 miles have a route that is calm all the way.`;
+            }
+            const sure = ['all', ['>=', ['get', 'hold'], gaps.sure], ['!', ['has', 'doubt']]], main = ['!', ['has', 'dir']];
+            map.setFilter('gap-calm', ['all', main, ['>', rating, 0], ['<=', rating, +level], ...notHidden]);
+            map.setFilter('gap-above', ['all', main, ['>', rating, +level], ...notHidden]);
+            for (const id of ['gap-sure', 'gap-glow']) map.setFilter(id, ['all', sure, ...notHidden]);
+            map.setFilter('gap-unsure', ['all', ['!', sure], ...notHidden]);
         };
         let detailRows = [];
         // Number of lines in each group, for the kinds of lanes that are checked
@@ -329,11 +896,79 @@
                     return;
                 }
             }
+            document.getElementById('islands-legend').hidden = opened !== 'islands';
+            if (opened === 'islands') {
+                try {
+                    await (islandsReady ??= addIslands());
+                } catch (error) {
+                    islandsReady = undefined;
+                    alert(`Could not load the islands. Please try again. (${error.message})`);
+                    return;
+                }
+            }
+            document.getElementById('stops-legend').hidden = opened !== 'stops';
+            if (opened === 'stops') {
+                try {
+                    await (stopsReady ??= addStops());
+                } catch (error) {
+                    stopsReady = undefined;
+                    alert(`Could not load the T stops. Please try again. (${error.message})`);
+                    return;
+                }
+            }
+            document.getElementById('demand-legend').hidden = opened !== 'demand';
+            if (opened === 'demand') {
+                try {
+                    await (demandReady ??= addDemand());
+                } catch (error) {
+                    demandReady = undefined;
+                    alert(`Could not load the demand. Please try again. (${error.message})`);
+                    return;
+                }
+            }
+            document.getElementById('gaps-legend').hidden = opened !== 'gaps';
+            if (opened === 'gaps') {
+                try {
+                    await (gapsReady ??= addGaps());
+                } catch (error) {
+                    gapsReady = undefined;
+                    alert(`Could not load the unavoidable stress. Run python poc/gaps.py first. (${error.message})`);
+                    return;
+                }
+            }
             // The view may have changed again while loading
             const view = document.querySelector('[name=view]:checked').value;
             const notHidden = hide.checked ? [['!=', ['get', 'alongside'], 'all']] : [];
-            map.setFilter('lts', ['all', ['in', rating, checked(levelBoxes)], ...notHidden]);
+            const oneOrTwo = split.checked ? ['any', ['has', 'dir'], ['!', ['has', 'differs']]] : ['!', ['has', 'dir']];
+            map.setFilter('lts', ['all', ['in', rating, checked(levelBoxes)], oneOrTwo, ...notHidden]);
             map.setLayoutProperty('lts', 'visibility', view === 'lts' ? 'visible' : 'none');
+            if (map.getLayer('islands')) {
+                const visibility = view === 'islands' ? 'visible' : 'none';
+                if (view === 'islands') showIslands();
+                const off = islandBoxes.filter(([, box]) => !box.checked).map(([n]) => n);
+                map.setFilter('islands', ['all', ['!', ['in', ['get', 'kind'], ['literal', off]]], ...notHidden]);
+                for (const layer of ['islands', 'island-outline']) map.setLayoutProperty(layer, 'visibility', visibility);
+            }
+            if (map.getLayer('t-stop-names')) {
+                if (view === 'stops') showStops();
+                else routePopup?.remove();
+                map.setFilter('stop-streets', ['all', ['in', ['get', 'kind'], checked(stopBoxes)], ...notHidden]);
+                for (const layer of ['stop-streets', 'stop-routes', 'stop-crossings', 't-stops', 't-stop-names']) {
+                    map.setLayoutProperty(layer, 'visibility', view === 'stops' ? 'visible' : 'none');
+                }
+            }
+            if (map.getLayer('demand')) {
+                showDemand(notHidden);
+                map.setLayoutProperty('demand', 'visibility', view === 'demand' ? 'visible' : 'none');
+            }
+            if (map.getLayer('gap-crossings')) {
+                if (view === 'gaps') showGaps(notHidden);
+                else gapPopup?.remove();
+                for (const layer of gapLayers) {
+                    const box = gapBoxes[layer === 'gap-glow' ? 'sure' : layer.replace('gap-', '').replace('crossings', 'crossing')];
+                    map.setLayoutProperty(layer, 'visibility', view === 'gaps' && box.checked ? 'visible' : 'none');
+                }
+            }
             if (map.getLayer('uncertain')) {
                 const [groups, boxes] = colorBy === 'group' ? [changes, changeBoxes] : [reasons, reasonBoxes];
                 const big = ['in', ['get', 'group'], ['literal', ['2', '1.5']]];
@@ -362,7 +997,7 @@
         };
         legend.addEventListener('change', showRoads);
         showRoads();
-        for (const layer of ['lts', 'lanes', 'details', 'uncertain']) {
+        for (const layer of ['lts', 'lanes', 'details', 'uncertain', 'islands', 'stop-streets', 't-stops', 'demand', 'gap-sure', 'gap-unsure', 'gap-crossings']) {
             map.on('mouseenter', layer, () => map.getCanvas().style.cursor = 'pointer');
             map.on('mouseleave', layer, () => map.getCanvas().style.cursor = '');
         }
@@ -392,12 +1027,12 @@
             });
             return links;
         };
-        const popup = (at, lines, osmid, withJosm = true) => {
+        const popup = (at, lines, osmid, withJosm = true, extra = '', anchor = undefined) => {
             const box = document.createElement('div');
             box.className = 'tags';
-            box.textContent = lines.join('\n');
+            box.append(lines.join('\n'), extra);
             if (osmid) box.append(editLinks(osmid, at, withJosm));
-            new mapboxgl.Popup({ maxWidth: '320px' }).setLngLat(at).setDOMContent(box).addTo(map);
+            return new mapboxgl.Popup({ maxWidth: '320px', anchor }).setLngLat(at).setDOMContent(box).addTo(map);
         };
         map.on('click', (e) => {
             if (!map.getLayer('lanes')) return;
@@ -408,7 +1043,7 @@
             if (!hit) return;
             const p = hit.properties;
             popup(e.lngLat, p.type === 'path'
-                ? [`${p.name ?? '(no name)'}: separated cycleway or path`, `type: ${p.highway}, bicycle: ${p.bicycle ?? 'not tagged'}`,
+                ? [`${p.name ?? '(no name)'}: separate cycleway or path`, `type: ${p.highway}, bicycle: ${p.bicycle ?? 'not tagged'}`,
                     ...(p.tagged ? [p.tagged] : []), ...(p.missing ? [`not tagged: ${p.missing}`] : []),
                     ...(p.gap_ft === undefined ? [] : [`estimated gap to ${p.street ?? 'the nearest street'}: ${p.gap_ft} ft`, `the street is on its ${p.street_side} (${p.street_side === 'left' ? 'buffer:left' : 'buffer:right'})`]),
                     `OSM way: ${p.osmid}`]
@@ -439,21 +1074,105 @@
                 p.group === 'none' ? 'Not likely to change.' : p.group === 'unrated' ? `Could be anywhere from ${p.low} to ${p.high}.`
                     : `Could change by ${p.change}, to ${[p.low, p.high].filter(r => r !== p.LTS).join(' or ')}. Chance: roughly ${Math.max(5, Math.round(p.chance * 20) * 5)}%.`,
                 ...(details.length ? ['', 'What to check, most important first:', ...details.map(d => reason(d, p.LTS))] : []),
-                ...(p.no_lane_tag ? ['', 'It also has no bike lane tag, not even "no". We assume there is no bike lane.'] : []),
-                ...(p.rank ? ['', `Number ${p.rank} on the list of streets to check.`] : [])], p.osmid, false);
+                ...(p.no_lane_tag ? ['', 'It also has no bike lane tag, not even "no". We assume there is no bike lane.'] : [])], p.osmid, false);
+        });
+        map.on('click', (e) => {
+            if (!map.getLayer('islands') || map.getLayoutProperty('islands', 'visibility') !== 'visible') return;
+            const { x, y } = e.point;
+            const near = (d) => map.queryRenderedFeatures([[x - d, y - d], [x + d, y + d]], { layers: ['islands'] })[0];
+            const p = (near(0) ?? near(4))?.properties;
+            pickIsland(p?.island > 0 ? p.island : -9);
+            if (!p) return;
+            const s = islands.views[islandsShown].islands[p.island - 1];
+            const both = p.fwd !== undefined && p.rev !== undefined;
+            popup(e.lngLat, [`${p.name ?? '(no name)'}: ${p.LTS === undefined ? 'no rating' : `LTS ${p.LTS}`}`,
+                `type: ${p.highway}${p.LTS === undefined ? '' : both ? '' : ', bikes one way only'}`,
+                ...(both && p.fwd !== p.rev ? [`the two directions are rated ${p.fwd} and ${p.rev}`] : []),
+                p.kind === 'above' ? 'Above the chosen level.' : p.kind === 'stuck' ? 'Calm itself, but there is no calm way to get here and back.'
+                    : `Part of ${s ? `island number ${p.island}, with ${miles(s.miles)} of streets` : 'an island of under 1 mile'}.`,
+                ...(s?.edge ? ['It reaches the edge of the map, so it may be larger than shown.'] : []),
+                `OSM way: ${p.osmid}`], p.osmid, false);
+        });
+        map.on('click', (e) => {
+            if (!map.getLayer('t-stops') || map.getLayoutProperty('t-stops', 'visibility') !== 'visible') return;
+            const { x, y } = e.point;
+            const near = (layer, d) => map.queryRenderedFeatures([[x - d, y - d], [x + d, y + d]], { layers: [layer] })[0]?.properties;
+            const stop = near('t-stops', 3);
+            if (stop?.inside) return pickStop(stop.i);
+            if (stop) return popup(e.lngLat, [stop.name, 'Off the map, so its routes are not judged.']);
+            const street = near('stop-streets', 0) ?? near('stop-streets', 4);
+            if (street) showRoute(street.i, e.lngLat);
+        });
+        map.on('click', (e) => {
+            if (!map.getLayer('demand') || map.getLayoutProperty('demand', 'visibility') !== 'visible') return;
+            const { x, y } = e.point;
+            const near = (d) => map.queryRenderedFeatures([[x - d, y - d], [x + d, y + d]], { layers: ['demand'] })[0];
+            const p = (near(0) ?? near(4))?.properties;
+            if (!p) return;
+            const rides = (n) => n < 1 ? 'under 1 ride' : `about ${Math.round(n).toLocaleString()} ride${Math.round(n) === 1 ? '' : 's'}`;
+            const side = (d) => p[`LTS_${d}`] ? `LTS ${p[`LTS_${d}`]}` : 'no biking or not rated';
+            const noRating = { outside: 'outside the four cities', unrated: 'biking not allowed, or nothing to rate it by',
+                missing: 'not in the stress map\u2019s OpenStreetMap download', link: 'short link between a street and its bike lane' };
+            popup(e.lngLat, [`${p.name ?? '(no name)'}: ${p.LTS === undefined ? `no rating (${noRating[p.why]})` : `LTS ${p.LTS}`}`,
+                `${rides(p.daily)} per day on this line, both directions together`,
+                ...(p.street_daily - p.daily >= 1 ? [`${rides(p.street_daily)} per day on the whole street`] : []),
+                `type: ${p.highway}${p.lane ? ' (separate bike lane beside the street)' : ''}`,
+                ...(p.LTS === undefined ? [] : [`forward: ${side('fwd')}`, `reverse: ${side('rev')}`]),
+                ...(p.alongside ? [`cycleway alongside: ${{ all: 'yes', fwd: 'forward only', rev: 'reverse only' }[p.alongside]}`] : []),
+                ...(p.osmid ? [`OSM way: ${p.osmid}`] : [])], p.osmid, false);
+        });
+        map.on('click', (e) => {
+            if (!map.getLayer('gap-crossings') || document.querySelector('[name=view]:checked').value !== 'gaps') return;
+            const { x, y } = e.point;
+            const near = (layers, d) => map.queryRenderedFeatures([[x - d, y - d], [x + d, y + d]], { layers })[0];
+            const lines = ['gap-sure', 'gap-unsure'];
+            const hit = near(['gap-crossings'], 2) ?? near(lines, 0) ?? near(lines, 6) ?? near(['gap-homes'], 0);
+            if (!hit) return;
+            const p = hit.properties, level = gapsShown, about = (n) => Math.round(n / 10 ** Math.max(0, Math.floor(Math.log10(n)) - 1)) * 10 ** Math.max(0, Math.floor(Math.log10(n)) - 1);
+            const held = (n) => `${Math.round(n * gaps.runs)} of ${gaps.runs} test runs`;
+            const road = `${p.lanes} lane${p.lanes === 1 ? '' : 's'}${p.turns ? ' (without turn lanes)' : ''}, ${p.speed} mph`;
+            // Keep the popup out from under the legend
+            const anchor = innerWidth > 900 && x < 640 ? 'left' : undefined;
+            if (hit.layer.id === 'gap-homes') {
+                popup(e.lngLat, [`${p.people.toLocaleString()} people live in this block (2020)`,
+                    `${Math.round(gaps.levels[level].homes[hit.id] * 100)}% of their trips have a route that stays at ${level} or below, there and back.`], undefined, false, '', anchor);
+                return;
+            }
+            if (hit.layer.id === 'gap-crossings') {
+                popup(e.lngLat, [`Crossing ${p.name ?? 'a street'} without traffic lights`, road, '',
+                    `About ${about(p.rides).toLocaleString()} rides need to cross here.`, `Still true in ${held(p.hold)}.`,
+                    'If there are lights here, OpenStreetMap doesn\u2019t have them.'], undefined, false, '', anchor);
+                return;
+            }
+            const s = data.features.find(f => f.properties.osmid === p.osmid)?.properties ?? {};
+            const lane = (d) => p[d] === undefined ? 'no biking' : `rated ${p[d]}, ${s[`bike_lane_${d}`] === true ? `bike lane (${{ no: 'paint only', flex_post_assumed: 'flex posts, assumed' }[s[`separation_${d}`]] ?? s[`separation_${d}`]?.toString().replaceAll('_', ' ') ?? 'paint only'})` : 'no bike lane'}`;
+            const other = Math.round((1 - p.work) * 100);
+            shadeHomes(p.spot);
+            const opened = gapPopup = popup(e.lngLat, [`${p.name ?? '(no name)'}`,
+                `About ${about(p.rides).toLocaleString()} rides need this stretch, ${100 - other}% to or from work and ${other}% for everyday places.`,
+                ...(p.walked >= 0.1 ? [`On ${Math.round(p.walked * 100)}% of them, people walk their bike here, because ${p.fwd && p.rev ? 'the calmer side' : 'the street'} only goes the other way.`] : []),
+                '', road, `forward: ${lane('fwd')}`, `reverse: ${lane('rev')}`, '',
+                `Still true in ${held(p.hold)}.${p.above < gaps.sure ? ` The rating itself depends on missing or doubtful tags: it was above ${level} in ${held(p.above)}.` : ''}`,
+                ...(p.doubt ? [`But ${p.doubt} show${p.doubt.includes(' and ') ? '' : 's'} a separated bike lane here that OpenStreetMap doesn\u2019t have. Worth checking.`] : []),
+                'Yellow shows the homes with trips that need this spot.'], p.osmid, false, '', anchor);
+            opened.on('close', () => { if (gapPopup === opened) { gapPopup = undefined; shadeHomes(); } });
         });
         map.on('click', 'lts', (e) => {
             const p = e.features[0].properties;
+            const assumed = (what) => (p.assumed ?? '').split(' ').includes(what) ? ' (assumed)' : '';
+            const separation = (s) => ({ true: 'yes', false: 'none', flex_post_assumed: 'flex posts' })[s] ?? s;
             const side = (d) => p[`LTS_${d}`] === undefined ? 'no biking or not rated'
-                : `LTS ${p[`LTS_${d}`]}, bike lane: ${p[`bike_lane_${d}`] === true ? 'yes' : 'no'}, `
-                + `separation: ${p[`separation_${d}`] ?? 'none'}, parking: ${p[`parking_${d}`] ?? 'n/a'}`;
+                : `LTS ${p[`LTS_${d}`]}, bike lane: ${p[`bike_lane_${d}`] === true ? 'yes' : 'no'}${assumed(`bike_lane_${d}`)}, `
+                + `separation: ${separation(p[`separation_${d}`] ?? 'none')}${assumed(`separation_${d}`)}, `
+                + `parking: ${p[`parking_${d}`] ?? 'n/a'}${assumed(`parking_${d}`)}`;
             popup(e.lngLat, p.LTS === undefined ? [`${p.name ?? '(no name)'}: not part of the bike network`,
-                `type: footway, bicycle: ${p.bicycle ?? 'not tagged'}`, `OSM way: ${p.osmid}`] : [`${p.name ?? '(no name)'}: LTS ${p.LTS}`, `type: ${p.highway}`,
-                `speed: ${p.speed} mph (${p.speed_rule})`,
-                `lanes: ${p.lane_count}${p.lanes === undefined ? ' (assumed)' : ''}, ${p.oneway ? 'one-way' : 'two-way'}`,
-                `centerline: ${p.centerline}`, `forward: ${side('fwd')}`, `reverse: ${side('rev')}`,
+                `type: footway, bicycle: ${p.bicycle ?? 'not tagged'}`, `OSM way: ${p.osmid}`] : [`${p.name ?? '(no name)'}: LTS ${p.LTS}${
+                p.dir ? ` in this direction, ${p[p.dir === 'fwd' ? 'LTS_rev' : 'LTS_fwd']} in the other` : ''}`, `type: ${p.highway}`,
+                p.speed ? `speed: ${p.speed} mph${assumed('speed') || ' (signed speed limit)'}` : 'speed: not tagged',
+                `lanes: ${p.lane_count}${assumed('lanes')}, ${p.oneway ? 'one-way' : 'two-way'}`,
+                `centerline: ${p.centerline}${assumed('centerline')}`, `forward: ${side('fwd')}`, `reverse: ${side('rev')}`,
                 ...(p.alongside ? [`cycleway alongside: ${{ all: 'yes', fwd: 'forward only', rev: 'reverse only' }[p.alongside]}`] : []),
-                `OSM way: ${p.osmid}`]);
+                `OSM way: ${p.osmid}`], p.osmid, false);
         });
     });
 </script>
