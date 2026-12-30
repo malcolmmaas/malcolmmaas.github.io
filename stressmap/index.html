@@ -1071,7 +1071,7 @@
             const details = JSON.parse(p.details ?? '[]');
             popup(e.lngLat, [`${p.name ?? '(no name)'}: ${p.LTS === undefined ? 'no rating yet' : `rated ${p.LTS}`}`,
                 p.group === 'none' ? 'Not likely to change.' : p.group === 'unrated' ? `Could be anywhere from ${p.low} to ${p.high}.`
-                    : `Could change by ${p.change}, to ${[p.low, p.high].filter(r => r !== p.LTS).join(' or ')}. Chance: roughly ${Math.max(5, Math.round(p.chance * 20) * 5)}%.`,
+                    : `Could change by ${p.change}, to ${[p.low, p.high].filter(r => r !== p.LTS).join(' or ')}.`,
                 ...(details.length ? ['', 'What to check, most important first:', ...details.map(d => reason(d, p.LTS))] : []),
                 ...(p.no_lane_tag ? ['', 'It also has no bike lane tag, not even "no". We assume there is no bike lane.'] : [])], p.osmid, false);
         });
