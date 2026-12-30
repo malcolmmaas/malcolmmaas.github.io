@@ -57,7 +57,7 @@
     </div>
     <div id="uncertain-legend" class="plot" hidden>
         How much each street's rating could change if OpenStreetMap were complete and right.
-        It counts details that are missing and tags that are probably wrong, such as a parking lane counted as a traffic lane.
+        It counts details that are missing and speed limits that may be out of date.
         Click a street to see what to check.<br>
         <select id="uncertain-plot" autocomplete="off">
             <option value="group">Show: how much the rating could change</option>
@@ -173,8 +173,7 @@
         ['0.5', '#2FE0C0', 'By 0.5', false], ['unrated', '#C77DFF', 'No rating until the speed limit is tagged', false],
         ['none', '#4B5563', 'Not likely to change', false]];
     // [name, color, legend text, what the rating assumes, what else was tried, name in the list]
-    const reasons = [['lanes_wrong', '#FF4D6D', 'Number of lanes may be wrong', '', '', 'lanes may be wrong'],
-        ['speed_wrong', '#F9A8D4', 'Speed limit may be out of date', '', '', 'speed limit may be out of date'],
+    const reasons = [['speed_wrong', '#F9A8D4', 'Speed limit may be out of date', '', '', 'speed limit may be out of date'],
         ['parking', '#FFC021', 'Parking next to the bike lane not tagged', 'parking', 'no parking', 'parking missing'],
         ['lanes', '#FB7E21', 'Number of lanes not tagged', '', '', 'lanes missing'], ['speed', '#38BDF8', 'Speed limit not tagged', '', '', 'speed limit missing'],
         ['buffer', '#2FE0C0', 'Bike lane buffer not tagged', 'no buffer', 'a 2 ft buffer', 'bike lane buffer missing'],
